@@ -1,12 +1,16 @@
 // 红果 via the official website (hongguoduanju.com). Player pages are server-rendered
-// and embed the full episode vid list plus clear MP4 links for the web-accessible range.
+// and used to embed the full episode vid list plus clear MP4 links for the web-accessible
+// range. Since November 2026 they list only the public episodes, as `v1_...` tokens, so
+// the full list comes from the App's series detail (upstream 8.5).
 import { CancelToken, getJson, getText, request, memo, withQuery } from '../lib/http.js';
 import { decodeHtml, httpsUrl, isPublicMediaUrl, readRouterData, uniqueBy } from './util.js';
-import { fetchAppPlayUrl } from './app-source.js';
+import { fetchAppPlayUrl, fetchAppEpisodeList } from './app-source.js';
 
 const SITE = 'https://hongguoduanju.com';
 const episodesCache = memo(60000, 32);
 const playCache = memo(30000, 64);
+// Upstream 8.5: what the website lists instead of an episode id; only its public endpoint reads it.
+const PUBLIC_TOKEN = /^v\d+_[A-Za-z0-9_-]{8,128}$/;
 
 function normalizeVideoUrl(raw) {
   return String(raw || '')
@@ -21,7 +25,11 @@ function fetchSiteHtml(url, options = {}) {
   return getText(url, Object.assign({ timeout: 20000 }, options, { headers: { Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' } }));
 }
 
-/** The series in a player or detail page → episode list; throws when the page is not this series. */
+/**
+ * The series in a player or detail page → episode list; throws when the page is not this
+ * series. `complete` is false when the page lists fewer episodes than the series has, or
+ * lists them as tokens (`public_tokens`, in episode order, with no `episodes`).
+ */
 export function parseEpisodeListHtml(html, seriesId) {
   const loader = readRouterData(html).loaderData || {};
   const data = loader['player_(series_id)/page'] || loader['player_(series_id)/(vid)/page'] || loader.detail_page;
@@ -33,20 +41,24 @@ export function parseEpisodeListHtml(html, seriesId) {
   }
   if (!Array.isArray(detail.vid_list)) throw new Error('红果官网未返回分集数据，请稍后重试');
   const vids = detail.vid_list.map(String);
-  if (vids.some(v => !/^\d{1,30}$/.test(v)) || new Set(vids).size !== vids.length) throw new Error('红果分集数据异常，请稍后重试');
+  const tokens = vids.length > 0 && vids.every(v => PUBLIC_TOKEN.test(v));
+  if ((!tokens && vids.some(v => !/^\d{1,30}$/.test(v))) || new Set(vids).size !== vids.length) throw new Error('红果分集数据异常，请稍后重试');
   if (!vids.length) throw new Error('红果分集列表为空');
   const text = value => typeof value === 'string' ? value : '';
   const accessible = /^\d+$/.test(String(detail.accessible_episode_cnt)) ? Math.min(Number(detail.accessible_episode_cnt), vids.length) : null;
+  const count = Number(detail.episode_cnt) || Number(detail.series_episode_info && detail.series_episode_info.episode_cnt) || 0;
   return {
     series_id: String(seriesId),
     series_title: text(detail.series_name) || text(detail.series_title) || '未命名短剧',
     cover: text(detail.series_cover),
     intro: text(detail.series_intro),
     tags: Array.isArray(detail.tags) ? detail.tags.filter(t => typeof t === 'string').slice(0, 6) : [],
-    total: vids.length,
+    total: tokens ? Math.max(count, vids.length) : vids.length,
     web_accessible_episodes: accessible,
     // Episodes past the web range are still attempted through the App source.
-    episodes: vids.map((vid, i) => ({ vid, vid_index: i + 1, title: '', locked: false })),
+    episodes: tokens ? [] : vids.map((vid, i) => ({ vid, vid_index: i + 1, title: '', locked: false })),
+    public_tokens: tokens ? vids : null,
+    complete: !tokens && vids.length >= count,
     source: 'hongguo',
   };
 }
@@ -122,8 +134,40 @@ function fetchEpisodeListFromWeb(seriesId, { hedgeMs = EPISODE_HEDGE_MS, budget 
   });
 }
 
+// Upstream 8.5: a page that no longer lists every episode (or no page at all) is completed
+// from the App's series detail. The website still gives the tags, how many episodes it
+// shows publicly and their tokens; the App's episode titles repeat the series intro and are
+// not kept. Upstream asks its openhongguo module first, which a TV cannot run.
+async function fetchEpisodeListFresh(seriesId, options) {
+  let web = null;
+  let webError = null;
+  try { web = await fetchEpisodeListFromWeb(seriesId, options); } catch (error) { webError = error; }
+  if (web && web.complete) return web;
+  let app;
+  try { app = await fetchAppEpisodeList(seriesId); } catch (error) {
+    if (webError) throw webError;
+    if (error && error.network) throw new Error('网络连接失败，未能获取红果分集列表，请检查电视网络后重试');
+    const shown = web.public_tokens ? web.public_tokens.length : web.episodes.length;
+    throw new Error('红果官网只列出 ' + shown + ' / ' + web.total + ' 集，备用接口也未返回完整分集列表，请稍后重试');
+  }
+  const untitled = !web || web.series_title === '未命名短剧';
+  return {
+    series_id: app.series_id,
+    series_title: untitled ? app.series_title : web.series_title,
+    cover: (web && web.cover) || app.cover,
+    intro: (web && web.intro) || app.intro,
+    tags: web ? web.tags : [],
+    total: app.total,
+    web_accessible_episodes: web && web.web_accessible_episodes != null ? Math.min(web.web_accessible_episodes, app.total) : null,
+    episodes: app.episodes.map(e => ({ vid: e.vid, vid_index: e.vid_index, title: '', locked: e.locked })),
+    public_tokens: web ? web.public_tokens : null,
+    complete: true,
+    source: 'hongguo',
+  };
+}
+
 export function fetchEpisodeList(seriesId, options = {}) {
-  return episodesCache('episodes:' + seriesId, () => fetchEpisodeListFromWeb(String(seriesId), options), options.force);
+  return episodesCache('episodes:' + seriesId, () => fetchEpisodeListFresh(String(seriesId), options), options.force);
 }
 
 /**
@@ -193,16 +237,17 @@ async function fetchPlayUrlFromWeb(vid, sid) {
 const PUBLIC_FALLBACK_API = SITE + '/api/video/protected/fallback-play-info';
 
 /**
- * The website's public stream for `vid`, or null when the answer is unusable. Rejects with
- * `publicLimited` when the site does not offer the episode publicly (HTTP 403).
+ * The website's public stream for `itemId`, or null when the answer is unusable. Rejects with
+ * `publicLimited` when the site does not offer the episode publicly (HTTP 403). Upstream
+ * 8.5: `itemId` may be the website's token for the episode whose id is `vid`.
  */
-export async function fetchPublicFallbackPlayUrl(vid) {
-  if (!/^\d{1,30}$/.test(String(vid))) return null;
+export async function fetchPublicFallbackPlayUrl(itemId, vid = itemId) {
+  if (!/^\d{1,30}$/.test(String(itemId)) && !PUBLIC_TOKEN.test(String(itemId))) return null;
   let payload;
   try {
     payload = await getJson(PUBLIC_FALLBACK_API, {
       method: 'POST', timeout: 6000, headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ item_id: String(vid) }),
+      body: JSON.stringify({ item_id: String(itemId) }),
     });
   } catch (error) {
     if (error && error.status === 403) throw Object.assign(new Error('官网公开片源不提供本集'), { publicLimited: true });
@@ -241,7 +286,12 @@ async function fetchPlayInfoFresh(vid, sid, skipWeb) {
   const index = series ? series.episodes.findIndex(e => e.vid === String(vid)) : -1;
   const accessible = series ? series.web_accessible_episodes : null;
   const inWebRange = !(typeof accessible === 'number' && index >= accessible);
-  if (inWebRange && !skipWeb) {
+  // Upstream 8.5: a site that lists tokens no longer has a page for an episode id; its
+  // public endpoint takes the token of the episode instead.
+  const tokens = series && series.public_tokens;
+  const token = tokens && index >= 0 ? tokens[series.episodes[index].vid_index - 1] : '';
+  const webPages = inWebRange && !tokens;
+  if (webPages && !skipWeb) {
     const web = await fetchPlayUrlFromWeb(vid, sid);
     if (web) return web;
   }
@@ -250,7 +300,7 @@ async function fetchPlayInfoFresh(vid, sid, skipWeb) {
     return await fetchAppPlayUrl(String(vid));
   } catch (error) { appError = error; /* fall through to an explanatory error */ }
   // A CDN hiccup changes the order of the sources, not whether the website has the episode.
-  if (inWebRange && skipWeb) {
+  if (webPages && skipWeb) {
     const web = await fetchPlayUrlFromWeb(vid, sid);
     if (web) return web;
   }
@@ -259,7 +309,7 @@ async function fetchPlayInfoFresh(vid, sid, skipWeb) {
   // better App stream. An episode that only exists as ByteVC2 may still play this way.
   let publicLimited = false;
   try {
-    const fallback = await fetchPublicFallbackPlayUrl(vid);
+    const fallback = tokens ? (token ? await fetchPublicFallbackPlayUrl(token, vid) : null) : await fetchPublicFallbackPlayUrl(vid);
     if (fallback) return fallback;
   } catch (error) { publicLimited = !!(error && error.publicLimited); }
   if (appError && appError.network) throw new Error('网络连接失败，未能获取播放地址，请检查电视网络后重试');

@@ -20,6 +20,8 @@
 // that last gave a usable model is asked first from then on, and a model whose listed streams
 // the TV cannot use is asked again through its fallback_api for an HEVC or H.264 one.
 // Lookups take turns, one second apart (upstream 6.9).
+// Upstream 8.5: the App's series detail endpoint gives the full episode list, which the
+// website stopped publishing (fetchAppEpisodeList).
 // SDK protocol constants below are not user credentials.
 import { request } from '../lib/http.js';
 import { getPlaybackDevice, resetPlaybackDevice } from './playback-device.js';
@@ -33,6 +35,8 @@ const PLAYER_API = 'https://api5-normal-sinfonlineb.fqnovel.com/novel/player/mul
 const VIDEO_TAB_API = 'https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/';
 // Upstream 8.2: the current App's preload endpoint, asked first.
 const PRELOAD_API = 'https://reading.snssdk.com/novel/player/multi_video_model/preload/v1';
+// Upstream 8.5: the App's series detail, with every episode of the series.
+const VIDEO_DETAIL_API = 'https://api5-normal-sinfonlineb.fqnovel.com/novel/player/video_detail/v1/';
 // Upstream 8.0: the single-episode model endpoint, on two further official hosts.
 const MODEL_APIS = [
   'https://api5-normal-sinfonlinea.fqnovel.com/novel/player/video_model/v1/',
@@ -152,6 +156,23 @@ export function preloadRequest(identity, videoId) {
     headers: Object.assign({}, signed.headers, { Accept: 'application/json', 'Content-Type': 'application/json; charset=utf-8', 'Content-Encoding': 'gzip' }),
   };
 }
+// Upstream 8.5: the series detail request, signed and sent like the preload request.
+export function videoDetailRequest(identity, seriesId) {
+  const body = gzipStored(utf8(JSON.stringify({
+    series_id: String(seriesId),
+    biz_param: { caller_scene: 'single_col', detail_page_version: 0, from_video_id: '',
+      need_all_video_definition: false, need_mp4_align: false, source: 4, video_id_type: 1 },
+  })));
+  const signed = signPlaybackV5({
+    base: VIDEO_DETAIL_API,
+    values: Object.assign({}, PRELOAD_PROFILE, { iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id }),
+    body, now: Date.now(), field21: 312,
+  });
+  return {
+    url: signed.url, body, method: 'POST',
+    headers: Object.assign({}, signed.headers, { Accept: 'application/json', 'Content-Type': 'application/json; charset=utf-8', 'Content-Encoding': 'gzip' }),
+  };
+}
 // Upstream 7.7: the video_tab GET for one episode. Signed like the player endpoint, with
 // the digest of an empty body and none of the headers that describe a body; the older
 // Argus/Ladon headers get an empty answer here.
@@ -217,13 +238,19 @@ function checkedUrl(value, domains) {
   }
   return url.href;
 }
+// Episode and series ids exceed 2^53; as JSON numbers they would lose their last digits.
+function quoteLargeIntegers(raw, fields) {
+  return raw.replace(new RegExp('("(?:' + fields.join('|') + ')"\\s*:\\s*)(-?\\d{16,})(?=\\s*[,}\\]])', 'g'), '$1"$2"');
+}
 async function requestJson(url, options, deadline) {
   url = checkedUrl(url, ['fqnovel.com', 'snssdk.com']);
   const timeout = deadline - Date.now();
   if (timeout <= 0) throw Object.assign(new Error('App 片源请求超时'), { network: true, timedOut: true });
   let res;
   try {
-    res = await request(url, Object.assign({}, options, { responseType: 'text', timeout }));
+    const sent = Object.assign({}, options, { responseType: 'text', timeout });
+    delete sent.largeIntegers;
+    res = await request(url, sent);
   } catch (error) {
     // Upstream 5.7: 403/429 is the App refusing this TV, not a passing outage.
     if (error && error.status > 0) throw Object.assign(new Error('App 片源请求失败（HTTP ' + error.status + '）'), { status: error.status, rejected: error.status === 403 || error.status === 429 });
@@ -233,7 +260,8 @@ async function requestJson(url, options, deadline) {
   // XHR follows redirects itself; make sure we still ended on an allowed host.
   if (res.url) checkedUrl(res.url, ['fqnovel.com', 'snssdk.com']);
   if (typeof res.data === 'string' && !res.data.trim()) throw Object.assign(new Error('App 接口返回空响应（HTTP 200），原因尚未确认'), { empty: true });
-  const parsed = typeof res.data === 'string' ? jsonBody(res.data) : res.data;
+  const parsed = typeof res.data === 'string'
+    ? jsonBody(options && options.largeIntegers ? quoteLargeIntegers(res.data, options.largeIntegers) : res.data) : res.data;
   if (!parsed || typeof parsed !== 'object') throw new Error('App 接口未返回有效数据');
   return parsed;
 }
@@ -450,6 +478,66 @@ async function fetchAppPlayUrlFresh(vid, options) {
       try { return usable(parsePlayModel(info, wanted, false, 0)); } catch (_) { /* next codec */ }
     }
     throw error;
+  }
+}
+
+async function fetchAppEpisodeListOnce(sid, deadline) {
+  const identity = await getPlaybackDevice(requestJson);
+  let response = null;
+  let emptyError = null;
+  for (let attempt = 0; attempt < 2 && !response; attempt++) {
+    if (emptyError && deadline - Date.now() < 1000) break;
+    const signed = videoDetailRequest(identity, sid);
+    try {
+      response = await requestJson(signed.url, { method: signed.method, headers: signed.headers, body: signed.body, largeIntegers: ['series_id', 'vid'] }, deadline);
+    } catch (error) {
+      if (!error.empty) throw error;
+      emptyError = error;
+      if (!attempt && deadline - Date.now() >= 1000) await wait(Math.min(EMPTY_RETRY_MS, pacingGap));
+    }
+  }
+  if (!response) throw emptyError;
+  const code = Number(response.Code || response.code || 0);
+  if (code !== 0) throw Object.assign(new Error('App 详情接口拒绝请求'), { businessCode: code });
+  const detail = response.data && response.data.video_data;
+  if (!detail || String(detail.series_id || '') !== sid) throw new Error('App 详情返回的剧集与请求不一致');
+  const rows = Array.isArray(detail.video_list) ? detail.video_list : [];
+  if (!rows.length) throw new Error('App 详情分集列表为空');
+  const text = value => typeof value === 'string' ? value : '';
+  const cover = value => /^https?:\/\//i.test(str(value)) ? str(value) : '';
+  const episodes = rows.map((item, index) => {
+    const vid = String((item && item.vid) || '');
+    if (!/^\d{1,30}$/.test(vid) || (item.series_id != null && String(item.series_id) !== sid)) throw new Error('App 详情分集数据异常');
+    return { vid, vid_index: Number(item.vid_index) > 0 ? Number(item.vid_index) : index + 1, title: text(item.title), locked: item.disable_play === true };
+  }).sort((a, b) => a.vid_index - b.vid_index);
+  const seen = {};
+  if (episodes.some(e => seen[e.vid] || !(seen[e.vid] = true)) || Number(detail.episode_cnt) > episodes.length) throw new Error('App 详情分集列表不完整');
+  return {
+    series_id: sid,
+    series_title: text(detail.series_title) || '未命名短剧',
+    cover: cover(detail.series_cover || detail.cover_url) || cover(rows[0].cover_url || rows[0].series_cover),
+    intro: text(detail.series_intro),
+    total: episodes.length,
+    episodes,
+  };
+}
+
+/**
+ * Upstream 8.5: every episode of a series from the App's series detail, as
+ * { series_id, series_title, cover, intro, total, episodes }. It shares the playback
+ * lookups' anonymous device but does not wait in their queue, and asks once more with a
+ * new device when the App turns the device away (business code 110001).
+ */
+export async function fetchAppEpisodeList(seriesId, options = {}) {
+  const sid = String(seriesId || '');
+  if (!/^\d{1,30}$/.test(sid)) throw new Error('红果剧集编号无效');
+  const deadline = Date.now() + (options.budget || 9000);
+  try {
+    return await fetchAppEpisodeListOnce(sid, deadline);
+  } catch (error) {
+    if (!error || error.businessCode !== DEVICE_TURNED_AWAY) throw error;
+    replaceDevice();
+    return fetchAppEpisodeListOnce(sid, deadline);
   }
 }
 
