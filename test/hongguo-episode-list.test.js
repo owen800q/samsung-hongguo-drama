@@ -101,14 +101,39 @@ test('an App detail answer that is not this whole series is refused', async () =
   }
 });
 
-test('a device the App turns away is replaced once for the detail request', async () => {
+// The live refusal, as captured in December 2026: `Code`, not `code`, and no `data`.
+const TURNED_AWAY = '{"Code":110001,"Message":"未知异常","BaseResp":{"StatusMessage":"unknown error","StatusCode":110001}}';
+
+test('a device the App turns away is replaced for the detail request, eight times at most', async () => {
+  const rounds = n => Array(n).fill(['register', 'detail']).flat();
+  for (const refusal of [TURNED_AWAY, appDetail({ code: 110001 })]) {
+    for (const refused of [1, 8]) {
+      let asked = 0;
+      const log = fake({ detail: () => (++asked <= refused ? refusal : appDetail()) });
+      assert.equal((await fetchAppEpisodeList(SID)).total, 5);
+      assert.deepEqual(log, rounds(refused + 1));
+    }
+    // fake() forgets the device and the last refusal, so these reads share one.
+    let answers = [];
+    const log = fake({ detail: () => answers.shift() || refusal });
+    await assert.rejects(fetchAppEpisodeList(SID), /拒绝请求/);
+    assert.deepEqual(log.splice(0), rounds(9));
+    // Every device was turned away: the next reads replace the device once, until one is accepted.
+    await assert.rejects(fetchAppEpisodeList(SID), /拒绝请求/);
+    assert.deepEqual(log.splice(0), ['detail', 'register', 'detail']);
+    answers = [refusal, appDetail()];
+    assert.equal((await fetchAppEpisodeList(SID)).total, 5);
+    assert.deepEqual(log.splice(0), ['detail', 'register', 'detail']);
+    answers = [refusal, refusal, refusal, appDetail()];
+    assert.equal((await fetchAppEpisodeList(SID)).total, 5);
+    assert.deepEqual(log.splice(0), ['detail'].concat(rounds(3)));
+  }
+  // The accepted device is the one later lookups use.
   let asked = 0;
-  let log = fake({ detail: () => (++asked === 1 ? appDetail({ code: 110001 }) : appDetail()) });
-  assert.equal((await fetchAppEpisodeList(SID)).total, 5);
-  assert.deepEqual(log, ['register', 'detail', 'register', 'detail']);
-  log = fake({ detail: () => appDetail({ code: 110001 }) });
-  await assert.rejects(fetchAppEpisodeList(SID), /拒绝请求/);
-  assert.deepEqual(log, ['register', 'detail', 'register', 'detail']);
+  const log = fake({ detail: () => (++asked === 1 ? TURNED_AWAY : appDetail()) });
+  await fetchAppEpisodeList(SID);
+  await fetchAppEpisodeList(SID);
+  assert.deepEqual(log, rounds(2).concat('detail'));
 });
 
 test('a page of public tokens is read as an incomplete list', () => {

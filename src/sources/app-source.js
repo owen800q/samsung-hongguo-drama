@@ -308,6 +308,7 @@ export function setPlaybackPacing(ms) {
   emptyLookups = 0;
   deviceResetAt = 0;
   preferredRoute = '';
+  detailRefusedAt = 0;
   resetPlaybackDevice();
 }
 
@@ -320,8 +321,15 @@ function replaceDevice() {
 /**
  * Upstream 8.5: every episode of a series from the App's detail endpoint, with the shared
  * anonymous device. Rejects unless the answer is this series and lists all of its episodes.
- * A device the App turns away (110001) is replaced and the request sent once more.
+ * A device the App turns away (110001) is replaced and the request sent again, up to
+ * DETAIL_DEVICE_SWAPS times within the deadline: the device that is accepted stays for later
+ * lookups. After a read that every device was turned away from, the reads of the next
+ * DETAIL_REFUSED_HOLD_MS replace the device once, so an App that refuses all of them is not
+ * answered with a burst of registrations each time a series is opened.
  */
+const DETAIL_DEVICE_SWAPS = 8;
+const DETAIL_REFUSED_HOLD_MS = 5 * 60 * 1000;
+let detailRefusedAt = 0;
 export async function fetchAppEpisodeList(seriesId, options = {}) {
   const sid = String(seriesId || '');
   if (!/^\d{1,30}$/.test(sid)) throw new Error('红果剧集编号无效');
@@ -331,12 +339,18 @@ export async function fetchAppEpisodeList(seriesId, options = {}) {
     const req = videoDetailRequest(identity, sid);
     return requestJson(req.url, { method: 'POST', headers: req.headers, body: req.body }, deadline, ['series_id', 'vid']);
   };
+  // The App writes a refusal as `Code` and a listing as `code`. In December 2026 it turns
+  // away about half of the newly registered devices, each of them every time it asks, so
+  // one replacement is not enough: nine devices leave about 1 list in 300 unread.
+  const codeOf = answer => Number(answer.Code != null ? answer.Code : answer.code);
+  const swaps = detailRefusedAt && Date.now() - detailRefusedAt < DETAIL_REFUSED_HOLD_MS ? 1 : DETAIL_DEVICE_SWAPS;
   let response = await ask();
-  if (Number(response.code) === DEVICE_TURNED_AWAY) {
+  for (let i = 0; i < swaps && codeOf(response) === DEVICE_TURNED_AWAY; i++) {
     replaceDevice();
     response = await ask();
   }
-  if (Number(response.code) !== 0) throw new Error('App 详情接口拒绝请求');
+  detailRefusedAt = codeOf(response) === DEVICE_TURNED_AWAY ? Date.now() : 0;
+  if (codeOf(response) !== 0) throw new Error('App 详情接口拒绝请求');
   const data = response.data && response.data.video_data;
   if (!data || String(data.series_id || '') !== sid) throw new Error('App 详情返回的剧集与请求不一致');
   const rows = Array.isArray(data.video_list) ? data.video_list : [];

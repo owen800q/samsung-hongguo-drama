@@ -1,8 +1,8 @@
 // Drives the production build like the Tizen web simulator: Chromium at 1920x1080, a
 // mocked `tizen` (input device + application, no filesystem), no CORS (the packaged app's
 // access whitelist), and remote key codes, against the live sources. The 红果 App's playback
-// endpoints are the exception: they answer anonymous devices with empty bodies since
-// November 2026, so e2e-app-mock.mjs answers them where a check needs an App stream.
+// endpoints are the exception: what they answer anonymous devices changes (empty bodies in
+// November 2026, streams in December), so each check that plays an episode fixes their answer.
 // Usage: npm run build && npx vite preview --port 4173 & npm run e2e -- http://localhost:4173/
 // Needs ffmpeg with libvpx, libx264 and libx265 (test clips) and Chromium (CHROMIUM_PATH, default Playwright's).
 import { chromium } from 'playwright-core';
@@ -94,6 +94,11 @@ page.on('request', r => {
   if (!/fallback-play-info/.test(r.url())) return;
   try { publicAsked.push(String(JSON.parse(r.postData() || '{}').item_id || '')); } catch (_) { publicAsked.push(''); }
 });
+
+// The first episodes are played with the App giving nothing (empty bodies, as it answered
+// anonymous devices through November 2026), so the website's public stream is what plays
+// whatever the live App answers that day. mockAppPlayback takes over further down.
+await page.route(APP_PLAYBACK, route => route.fulfill({ status: 200, contentType: 'application/json', body: '' }));
 
 try {
   await page.goto(URL_);
