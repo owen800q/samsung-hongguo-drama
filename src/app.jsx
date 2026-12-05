@@ -16,8 +16,9 @@ import { Calendar } from './screens/Calendar.jsx';
 import { Settings } from './screens/Settings.jsx';
 import { Detail } from './screens/Detail.jsx';
 import { Player } from './screens/Player.jsx';
+import { Login } from './screens/Login.jsx';
 
-const SCREENS = { browse: Browse, search: Search, history: History, favorites: Favorites, likes: Likes, calendar: Calendar, settings: Settings, detail: Detail, player: Player };
+const SCREENS = { browse: Browse, search: Search, history: History, favorites: Favorites, likes: Likes, calendar: Calendar, settings: Settings, detail: Detail, player: Player, login: Login };
 const TABS = ['browse', 'search', 'history', 'favorites', 'likes', 'calendar', 'settings'];
 let nextId = 1;
 
@@ -62,7 +63,7 @@ export function App() {
   const stackRef = useRef(stack);
   stackRef.current = stack;
   const top = stack[stack.length - 1];
-  const fullscreen = top.name === 'detail' || top.name === 'player';
+  const fullscreen = top.name === 'detail' || top.name === 'player' || top.name === 'login';
 
   const router = useMemo(() => ({
     push(name, props) {

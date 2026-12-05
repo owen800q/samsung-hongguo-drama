@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { SOURCES, enabledSources } from '../sources/index.js';
-import { clearHistory, clearSearches, getSettings, saveSettings } from '../lib/storage.js';
+import { clearHistory, clearSearches, getSettings, saveSettings, getAccount, clearAccount, subscribe } from '../lib/storage.js';
 import { appVersion } from '../platform/tv.js';
+import { useRouter } from '../router.js';
 import { Dialog } from '../components/Dialog.jsx';
 import { toast } from '../components/Toast.jsx';
 
@@ -43,12 +44,16 @@ function Row({ label, value, hint, onSelect, autofocus }) {
 }
 
 export function Settings() {
+  const router = useRouter();
   const [s, setS] = useState(getSettings);
+  const [account, setAccount] = useState(getAccount);
   const [confirm, setConfirm] = useState(false);
+  const [logoutConfirm, setLogoutConfirm] = useState(false);
   const [checking, setChecking] = useState(false);
   const [restart, setRestart] = useState(false);
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; }, []);
+  useEffect(() => subscribe(kind => { if (kind === 'account') setAccount(getAccount()); }), []);
   const set = patch => setS(saveSettings(patch));
   const checkUpdate = () => {
     const o = ota();
@@ -77,9 +82,19 @@ export function Settings() {
     <div class="page" data-scroll="y" data-scroll-pad="160">
       <header class="page-header"><h1 class="page-title">设置</h1></header>
       <section class="settings">
+        <h2 class="section-title">账号</h2>
+        <div class="settings-group">
+          {account && account.userId ? (
+            <Row label={'已登录' + (account.nickname ? '：' + account.nickname : '')} hint="退出后本地收藏、历史不受影响" value="退出登录"
+              onSelect={() => setLogoutConfirm(true)} autofocus />
+          ) : (
+            <Row label="扫码登录" hint="用红果短剧 App 扫码登录，同步收藏和点赞" value="未登录"
+              onSelect={() => router.push('login')} autofocus />
+          )}
+        </div>
         <h2 class="section-title">播放</h2>
         <div class="settings-group" data-focus-group="settings">
-          <Row label="自动播放下一集" hint="一集结束后接着播放" value={s.autoNext ? '开' : '关'} autofocus onSelect={() => set({ autoNext: !s.autoNext })} />
+          <Row label="自动播放下一集" hint="一集结束后接着播放" value={s.autoNext ? '开' : '关'} onSelect={() => set({ autoNext: !s.autoNext })} />
           <Row label="缓存下一集" hint="当前集开始播放就预先缓冲下一集，减少切集等待；会占用网络流量" value={s.cacheNext ? '开' : '关'} onSelect={() => set({ cacheNext: !s.cacheNext })} />
           <Row label="红果清晰度" hint="自动时官网片源优先；选 720P / 1080P 只用 App 片源（先缓冲整集），没有该清晰度会提示，不降级。仅对红果剧集有效"
             value={QUALITY_LABELS[s.hongguoQuality] || QUALITY_LABELS.auto} onSelect={() => set({ hongguoQuality: cycle(QUALITIES, s.hongguoQuality) })} />
@@ -120,6 +135,11 @@ export function Settings() {
         <Dialog title="新版本已下载" message="重新启动应用即可使用新版，也可以下次打开时再生效。"
           actions={[{ label: '立即重启', autofocus: true, onSelect: () => window.location.reload() }, { label: '稍后', onSelect: () => setRestart(false) }]}
           onClose={() => setRestart(false)} />
+      )}
+      {logoutConfirm && (
+        <Dialog title="退出登录？" message="退出后本地的观看记录、收藏和点赞不受影响。"
+          actions={[{ label: '退出', danger: true, onSelect: () => { clearAccount(); setLogoutConfirm(false); toast('已退出登录'); } }, { label: '取消', autofocus: true, onSelect: () => setLogoutConfirm(false) }]}
+          onClose={() => setLogoutConfirm(false)} />
       )}
     </div>
   );

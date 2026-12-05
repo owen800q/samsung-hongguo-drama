@@ -241,3 +241,27 @@ export function clearReservations() {
   write('reservations', []);
   emit('reservations');
 }
+
+// ---------- account (login) ----------
+export function getAccount() {
+  return read('account', null);
+}
+
+export function saveAccount(account) {
+  if (!account) { write('account', null); emit('account'); return null; }
+  var stored = {
+    userId: String(account.userId || ''),
+    nickname: String(account.nickname || ''),
+    avatar: String(account.avatar || ''),
+    sessionId: String(account.sessionId || ''),
+    loggedInAt: account.loggedInAt || Date.now(),
+  };
+  write('account', stored);
+  emit('account');
+  return stored;
+}
+
+export function clearAccount() {
+  write('account', null);
+  emit('account');
+}
