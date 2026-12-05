@@ -24,6 +24,35 @@
   --font: "SamsungOneUI", "Samsung Sans", "TizenSans", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
 }
 
+.theme-light {
+  --bg: #f5f3f0;
+  --surface: #ffffff;
+  --surface-2: #ebe8e4;
+  --surface-3: #ddd9d4;
+  --line: #d0cbc4;
+  --text: #1a1816;
+  --text-2: #4a4540;
+  --muted: #7a756d;
+  --accent: #d93d42;
+  --accent-deep: #c0303a;
+  --accent-soft: rgba(217, 61, 66, 0.12);
+  --focus: #1a1816;
+}
+.theme-light .sidebar { background: #eae7e3; border-right-color: #d0cbc4; }
+.theme-light .sidebar-item:focus { background: #1a1816; color: #fff; }
+.theme-light .btn:focus { background: #1a1816; color: #fff; }
+.theme-light .btn-primary:focus { background: #1a1816; color: #fff; }
+.theme-light .chip:focus { background: #1a1816; color: #fff; border-color: #1a1816; }
+.theme-light .episode:focus { background: #1a1816; color: #fff; }
+.theme-light .setting-row:focus { background: #1a1816; color: #fff; }
+.theme-light .setting-row:focus .setting-hint,
+.theme-light .setting-row:focus .setting-value,
+.theme-light .setting-row:focus .setting-value::after { color: #ccc; }
+.theme-light .poster:focus .poster-art { box-shadow: 0 0 0 5px #1a1816, 0 18px 40px rgba(0, 0, 0, 0.2); }
+.theme-light .toast { background: rgba(255, 255, 255, 0.96); }
+.theme-light .dialog { background: #ffffff; }
+.theme-light .speed-item:focus { background: #1a1816; color: #fff; }
+
 * { box-sizing: border-box; }
 html, body {
   margin: 0; width: 1920px; height: 1080px; overflow: hidden;
@@ -290,8 +319,19 @@ h1, h2, p { margin: 0; }
 .speed-item.is-current { color: #ff8d8f; background: var(--accent-soft); }
 .speed-item:focus { background: #fff; color: #111; }
 
+/* ---------- danmaku ---------- */
+.danmaku-layer { position: absolute; top: 60px; left: 0; right: 0; bottom: 200px; overflow: hidden; pointer-events: none; z-index: 3; }
+.danmaku-item { position: absolute; white-space: nowrap; font-size: 28px; font-weight: 600; color: #fff; text-shadow: 1px 1px 2px #000, -1px -1px 2px #000; -webkit-animation: danmaku-scroll 8s linear forwards; animation: danmaku-scroll 8s linear forwards; will-change: transform; }
+@-webkit-keyframes danmaku-scroll { from { -webkit-transform: translateX(100%); } to { -webkit-transform: translateX(-100%); } }
+@keyframes danmaku-scroll { from { transform: translateX(100%); } to { transform: translateX(-100%); } }
+
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation-duration: 0.01ms !important; }
 }
 .detail-sequels .chip-wrap { margin-top: 16px; }
 .detail-sequels .chip { display: inline-block; line-height: 56px; max-width: 560px; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- search suggest ---------- */
+.search-suggest { position: relative; z-index: 10; background: var(--surface); border-radius: 16px; margin-top: 4px; padding: 8px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5); }
+.suggest-item { display: block; width: 100%; height: 72px; padding: 0 28px; border-radius: 12px; font-size: 28px; color: var(--text-2); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 72px; }
+.suggest-item:focus { background: var(--text); color: #111; }

@@ -7,6 +7,7 @@ import { getHistoryEntry, getSettings, recordProgress, saveSettings } from '../l
 import { errorMessage, formatClock, formatPicture, formatTime } from '../lib/format.js';
 import { setScreenSaver } from '../platform/tv.js';
 import { Icon } from '../components/Icon.jsx';
+import { Danmaku } from '../components/Danmaku.jsx';
 import { focusElement, focusFirst } from '../lib/focus.js';
 
 const RATES = [0.75, 1, 1.25, 1.5, 2];
@@ -42,6 +43,7 @@ export function Player({ series, index: startIndex, fromStart }) {
   const [osd, setOsd] = useState(true);
   const [panel, setPanel] = useState(null); // 'episodes' | 'speed' | null
   const [rate, setRate] = useState(settings.current.playbackRate || 1);
+  const [danmakuOn, setDanmakuOn] = useState(settings.current.danmaku !== false);
   const [seekTarget, setSeekTarget] = useState(null);
   const [upNext, setUpNext] = useState(false);
   // Bumped to reload the current episode with a fresh address (retry / reconnect).
@@ -392,6 +394,7 @@ export function Player({ series, index: startIndex, fromStart }) {
       case 'previous': go(prevIndex); return true;
       case 'green': openPanel('episodes'); return true;
       case 'yellow': openPanel('speed'); return true;
+      case 'blue': setDanmakuOn(function (v) { return !v; }); return true;
       case 'info': showOsd(); return true;
       default: break;
     }
@@ -424,6 +427,8 @@ export function Player({ series, index: startIndex, fromStart }) {
   return (
     <div class={'player' + (osd || status !== 'playing' ? ' osd-visible' : '')}>
       <video ref={video} class="player-video" preload="auto" playsinline />
+
+      <Danmaku enabled={danmakuOn && status === 'playing'} currentTime={time.current} comments={[]} />
 
       {busy && status !== 'error' && (
         <div class="player-loading">
@@ -490,6 +495,7 @@ export function Player({ series, index: startIndex, fromStart }) {
             <span><b>频道 ▲▼</b> 切换剧集</span>
             <span><b class="key-green" /> 选集</span>
             <span><b class="key-yellow" /> 倍速</span>
+            <span><b class="key-blue" /> 弹幕{danmakuOn ? '' : '(关)'}</span>
           </div>
         </div>
       )}

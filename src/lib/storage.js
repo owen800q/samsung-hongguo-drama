@@ -44,6 +44,8 @@ export const DEFAULT_SETTINGS = {
   hongguoQuality: 'auto',
   // 'xifan' / 'hema' turned off in 设置: browsing and searching skip them.
   disabledSources: [],
+  theme: 'dark',
+  danmaku: true,
 };
 
 export function getSettings() {
@@ -172,4 +174,37 @@ export function addSearch(keyword) {
 
 export function clearSearches() {
   write('searches', []);
+}
+
+// ---------- likes (点赞) ----------
+const MAX_LIKES = 500;
+
+export function getLikes() {
+  const list = read('likes', []);
+  return Array.isArray(list) ? list.filter(x => x && x.series_id) : [];
+}
+
+export function isLiked(seriesId) {
+  return getLikes().some(x => x.series_id === String(seriesId));
+}
+
+export function toggleLike(series) {
+  const id = String(series.series_id);
+  const list = getLikes();
+  const exists = list.some(x => x.series_id === id);
+  const next = exists ? list.filter(x => x.series_id !== id)
+    : [Object.assign(meta(series), { likedAt: Date.now() })].concat(list);
+  write('likes', next.slice(0, MAX_LIKES));
+  emit('likes');
+  return !exists;
+}
+
+export function removeLike(seriesId) {
+  write('likes', getLikes().filter(x => x.series_id !== String(seriesId)));
+  emit('likes');
+}
+
+export function clearLikes() {
+  write('likes', []);
+  emit('likes');
 }

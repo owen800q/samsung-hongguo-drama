@@ -85,9 +85,12 @@ export function Settings() {
             value={QUALITY_LABELS[s.hongguoQuality] || QUALITY_LABELS.auto} onSelect={() => set({ hongguoQuality: cycle(QUALITIES, s.hongguoQuality) })} />
           <Row label="默认播放速度" value={s.playbackRate + '×'} onSelect={() => set({ playbackRate: cycle(RATES, s.playbackRate) })} />
           <Row label="快进 / 快退步长" hint="遥控器左右键每次跳过的秒数" value={s.seekStep + ' 秒'} onSelect={() => set({ seekStep: cycle(STEPS, s.seekStep) })} />
+          <Row label="弹幕" hint="播放时显示弹幕评论（蓝色键切换）" value={s.danmaku ? '开' : '关'} onSelect={() => set({ danmaku: !s.danmaku })} />
         </div>
         <h2 class="section-title">浏览</h2>
         <div class="settings-group">
+          <Row label="主题" hint="切换深色 / 浅色" value={s.theme === 'light' ? '浅色' : '深色'}
+            onSelect={() => set({ theme: s.theme === 'light' ? 'dark' : 'light' })} />
           <Row label="默认来源" hint="打开「发现」时首先显示的来源" value={sourceLabel}
             onSelect={() => set({ defaultSource: cycle(enabled.map(x => x.id), s.defaultSource) })} />
           {SOURCES.filter(x => x.id !== 'hongguo').map(x => (

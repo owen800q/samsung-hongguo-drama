@@ -3,6 +3,7 @@ import { RouterContext, ScreenContext } from './router.js';
 import { actionOf, isTyping } from './platform/keys.js';
 import { exitApp } from './platform/tv.js';
 import { current, focusFirst, focusElement, move } from './lib/focus.js';
+import { getSettings, subscribe } from './lib/storage.js';
 import { Sidebar } from './components/Sidebar.jsx';
 import { Toasts, toast } from './components/Toast.jsx';
 import { Dialog } from './components/Dialog.jsx';
@@ -53,6 +54,8 @@ export function App() {
   // One stack per visit: [root tab screen, ...pushed detail/player screens]
   const [stack, setStack] = useState([{ id: nextId++, name: 'browse', props: {} }]);
   const [exitAsk, setExitAsk] = useState(false);
+  const [theme, setTheme] = useState(function () { return getSettings().theme || 'dark'; });
+  useEffect(function () { return subscribe(function (kind) { if (kind === 'settings') setTheme(getSettings().theme || 'dark'); }); }, []);
   const handlers = useRef([]);
   const stackRef = useRef(stack);
   stackRef.current = stack;
@@ -133,7 +136,7 @@ export function App() {
 
   return (
     <RouterContext.Provider value={router}>
-      <div class={'app' + (fullscreen ? ' is-fullscreen' : '')}>
+      <div class={'app' + (fullscreen ? ' is-fullscreen' : '') + (theme === 'light' ? ' theme-light' : '')}>
         {!fullscreen && <Sidebar tab={tab} />}
         <main class="stage">
           {stack.map((entry, i) => {
