@@ -12,12 +12,13 @@ import { Search } from './screens/Search.jsx';
 import { History } from './screens/History.jsx';
 import { Favorites } from './screens/Favorites.jsx';
 import { Likes } from './screens/Likes.jsx';
+import { Calendar } from './screens/Calendar.jsx';
 import { Settings } from './screens/Settings.jsx';
 import { Detail } from './screens/Detail.jsx';
 import { Player } from './screens/Player.jsx';
 
-const SCREENS = { browse: Browse, search: Search, history: History, favorites: Favorites, likes: Likes, settings: Settings, detail: Detail, player: Player };
-const TABS = ['browse', 'search', 'history', 'favorites', 'likes', 'settings'];
+const SCREENS = { browse: Browse, search: Search, history: History, favorites: Favorites, likes: Likes, calendar: Calendar, settings: Settings, detail: Detail, player: Player };
+const TABS = ['browse', 'search', 'history', 'favorites', 'likes', 'calendar', 'settings'];
 let nextId = 1;
 
 function Screen({ entry, active, children }) {

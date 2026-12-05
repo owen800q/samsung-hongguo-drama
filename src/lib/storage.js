@@ -208,3 +208,36 @@ export function clearLikes() {
   write('likes', []);
   emit('likes');
 }
+
+// ---------- reservations (预约) ----------
+const MAX_RESERVATIONS = 100;
+
+export function getReservations() {
+  const list = read('reservations', []);
+  return Array.isArray(list) ? list.filter(x => x && x.series_id) : [];
+}
+
+export function isReserved(seriesId) {
+  return getReservations().some(x => x.series_id === String(seriesId));
+}
+
+export function toggleReservation(series) {
+  const id = String(series.series_id);
+  const list = getReservations();
+  const exists = list.some(x => x.series_id === id);
+  const next = exists ? list.filter(x => x.series_id !== id)
+    : [Object.assign(meta(series), { reservedAt: Date.now() })].concat(list);
+  write('reservations', next.slice(0, MAX_RESERVATIONS));
+  emit('reservations');
+  return !exists;
+}
+
+export function removeReservation(seriesId) {
+  write('reservations', getReservations().filter(x => x.series_id !== String(seriesId)));
+  emit('reservations');
+}
+
+export function clearReservations() {
+  write('reservations', []);
+  emit('reservations');
+}

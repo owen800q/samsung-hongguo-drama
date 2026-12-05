@@ -8,6 +8,7 @@ const ITEMS = [
   { tab: 'history', label: '观看记录', icon: 'clock' },
   { tab: 'favorites', label: '我的追剧', icon: 'heart' },
   { tab: 'likes', label: '我的点赞', icon: 'thumbUp' },
+  { tab: 'calendar', label: '上新日历', icon: 'calendar' },
   { tab: 'settings', label: '设置', icon: 'gear' },
 ];
 

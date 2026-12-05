@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useRouter, useActive } from '../router.js';
-import { fetchSeries, findNextSeasons } from '../sources/index.js';
-import { getFavorites, getHistory, getHistoryEntry, isFavorite, isLiked, toggleFavorite, toggleLike, updateFavorite, subscribe } from '../lib/storage.js';
+import { fetchSeries, findNextSeasons, sourceOf } from '../sources/index.js';
+import { getFavorites, getHistory, getHistoryEntry, isFavorite, isLiked, isReserved, toggleFavorite, toggleLike, toggleReservation, updateFavorite, subscribe } from '../lib/storage.js';
+import { Dialog } from '../components/Dialog.jsx';
 import { SOURCE_LABEL, errorMessage } from '../lib/format.js';
 import { Icon } from '../components/Icon.jsx';
 import { Empty, Spinner } from '../components/Status.jsx';
@@ -17,6 +18,8 @@ export function Detail({ series: initial }) {
   const [error, setError] = useState('');
   const [fav, setFav] = useState(() => isFavorite(initial.series_id));
   const [liked, setLiked] = useState(() => isLiked(initial.series_id));
+  const [reserved, setReserved] = useState(() => isReserved(initial.series_id));
+  const [shareDialog, setShareDialog] = useState(false);
   const [history, setHistory] = useState(() => getHistoryEntry(initial.series_id));
   const [range, setRange] = useState(0);
   const [coverBroken, setCoverBroken] = useState(false);
@@ -41,6 +44,7 @@ export function Detail({ series: initial }) {
     if (kind === 'history') setHistory(getHistoryEntry(initial.series_id));
     if (kind === 'favorites') setFav(isFavorite(initial.series_id));
     if (kind === 'likes') setLiked(isLiked(initial.series_id));
+    if (kind === 'reservations') setReserved(isReserved(initial.series_id));
   }), [initial.series_id]);
   // Coming back from the player: the resume button text changes, keep focus on it.
   useEffect(() => { if (active) setHistory(getHistoryEntry(initial.series_id)); }, [active]);
@@ -89,6 +93,12 @@ export function Detail({ series: initial }) {
     toast(on ? '已点赞' : '已取消点赞');
   }
 
+  function onReserve() {
+    const on = toggleReservation(Object.assign({}, view, { total }));
+    setReserved(on);
+    toast(on ? '已预约，有更新会在日历提醒' : '已取消预约');
+  }
+
   useEffect(() => {
     if (data && active) setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) focusFirst('.screen.is-active [data-autofocus]'); }, 30);
   }, [data]);
@@ -123,6 +133,14 @@ export function Detail({ series: initial }) {
             <button type="button" tabIndex={-1} class={'btn btn-lg focusable' + (liked ? ' is-on' : '')} onClick={onLike}>
               <Icon name={liked ? 'thumbUpFill' : 'thumbUp'} />{liked ? '已点赞' : '点赞'}
             </button>
+            <button type="button" tabIndex={-1} class={'btn btn-lg focusable' + (reserved ? ' is-on' : '')} onClick={onReserve}>
+              <Icon name="calendar" />{reserved ? '已预约' : '预约'}
+            </button>
+            {sourceOf(initial.series_id) === 'hongguo' && (
+              <button type="button" tabIndex={-1} class="btn btn-lg focusable" onClick={() => setShareDialog(true)}>
+                <Icon name="share" />分享
+              </button>
+            )}
             {/* Not disabled while searching: a disabled button would drop the remote's focus. */}
             <button type="button" tabIndex={-1} class="btn btn-lg focusable" disabled={!view.series_title} onClick={findSequels}>
               <Icon name="search" />{sequels && sequels.loading ? '正在查找…' : sequels ? (sequels.failed && !sequels.results.length ? '重试' : '重新查找') : '查找下一季'}
@@ -176,6 +194,11 @@ export function Detail({ series: initial }) {
           })}
         </div>
       </section>
+      {shareDialog && (
+        <Dialog title="分享链接" message={'https://hongguoduanju.com/detail?series_id=' + initial.series_id}
+          actions={[{ label: '关闭', autofocus: true, onSelect: () => setShareDialog(false) }]}
+          onClose={() => setShareDialog(false)} />
+      )}
     </div>
   );
 }
