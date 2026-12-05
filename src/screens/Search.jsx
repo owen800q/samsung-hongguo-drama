@@ -31,8 +31,11 @@ export function Search() {
   const [recent, setRecent] = useState(getSearches);
   const [state, setState] = useState({ keyword: '', items: [], page: 0, hasMore: false, more: [], loading: false, error: '', notes: [] });
   const request = useRef(0);
+  const [suggestions, setSuggestions] = useState([]);
+  const debounceRef = useRef(0);
 
   function run(keyword, page, only) {
+    setSuggestions([]);
     const kw = String(keyword || '').trim();
     if (!kw) return;
     const id = ++request.current;
@@ -78,6 +81,8 @@ export function Search() {
   function stopEditing(submit) {
     const el = input.current;
     setEditing(false);
+    setSuggestions([]);
+    clearTimeout(debounceRef.current);
     if (el) el.readOnly = true;
     if (submit) run(el ? el.value : text, 1);
     if (el) focusElement(el);
@@ -103,12 +108,33 @@ export function Search() {
       <div class={'search-field' + (editing ? ' is-editing' : '')}>
         <Icon name="search" />
         <input ref={input} type="search" class="search-input focusable" tabIndex={-1} readOnly data-autofocus
-          placeholder="输入剧名，按确认键开始输入" value={text} onInput={e => setText(e.target.value)}
+          placeholder="输入剧名，按确认键开始输入" value={text} onInput={function (e) {
+            var val = e.target.value;
+            setText(val);
+            clearTimeout(debounceRef.current);
+            var trimmed = val.trim();
+            if (trimmed.length >= 2 && editing) {
+              debounceRef.current = setTimeout(function () {
+                search(trimmed, { page: 1, deadline: Date.now() + 5000 }).then(function (res) {
+                  if (res && res.results) setSuggestions(res.results.slice(0, 5).map(function (r) { return r.series_title; }));
+                  else setSuggestions([]);
+                }).catch(function () { setSuggestions([]); });
+              }, 400);
+            } else { setSuggestions([]); }
+          }}
           onClick={() => !editing && startEditing()}
           onBlur={() => { if (editing) { setEditing(false); if (input.current) input.current.readOnly = true; } }}
           autocomplete="off" autocorrect="off" spellcheck={false} enterkeyhint="search" aria-label="搜索剧名" />
         <button type="button" tabIndex={-1} class="btn btn-primary focusable" onClick={() => run(text, 1)}>搜索</button>
       </div>
+      {editing && suggestions.length > 0 && (
+        <div class="search-suggest" data-focus-group="search-suggest">
+          {suggestions.map(function (s) { return (
+            <button key={s} type="button" tabIndex={-1} class="suggest-item focusable"
+              onClick={function () { setText(s); setSuggestions([]); run(s, 1); }}>{s}</button>
+          ); })}
+        </div>
+      )}
       <TabRow label="搜索来源" group="search-source" items={sourceItems} value={source} onChange={setSource} />
       {!state.keyword && recent.length > 0 && (
         <section class="recent">

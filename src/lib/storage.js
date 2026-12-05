@@ -44,6 +44,8 @@ export const DEFAULT_SETTINGS = {
   hongguoQuality: 'auto',
   // 'xifan' / 'hema' turned off in 设置: browsing and searching skip them.
   disabledSources: [],
+  theme: 'dark',
+  danmaku: true,
 };
 
 export function getSettings() {
@@ -172,4 +174,94 @@ export function addSearch(keyword) {
 
 export function clearSearches() {
   write('searches', []);
+}
+
+// ---------- likes (点赞) ----------
+const MAX_LIKES = 500;
+
+export function getLikes() {
+  const list = read('likes', []);
+  return Array.isArray(list) ? list.filter(x => x && x.series_id) : [];
+}
+
+export function isLiked(seriesId) {
+  return getLikes().some(x => x.series_id === String(seriesId));
+}
+
+export function toggleLike(series) {
+  const id = String(series.series_id);
+  const list = getLikes();
+  const exists = list.some(x => x.series_id === id);
+  const next = exists ? list.filter(x => x.series_id !== id)
+    : [Object.assign(meta(series), { likedAt: Date.now() })].concat(list);
+  write('likes', next.slice(0, MAX_LIKES));
+  emit('likes');
+  return !exists;
+}
+
+export function removeLike(seriesId) {
+  write('likes', getLikes().filter(x => x.series_id !== String(seriesId)));
+  emit('likes');
+}
+
+export function clearLikes() {
+  write('likes', []);
+  emit('likes');
+}
+
+// ---------- reservations (预约) ----------
+const MAX_RESERVATIONS = 100;
+
+export function getReservations() {
+  const list = read('reservations', []);
+  return Array.isArray(list) ? list.filter(x => x && x.series_id) : [];
+}
+
+export function isReserved(seriesId) {
+  return getReservations().some(x => x.series_id === String(seriesId));
+}
+
+export function toggleReservation(series) {
+  const id = String(series.series_id);
+  const list = getReservations();
+  const exists = list.some(x => x.series_id === id);
+  const next = exists ? list.filter(x => x.series_id !== id)
+    : [Object.assign(meta(series), { reservedAt: Date.now() })].concat(list);
+  write('reservations', next.slice(0, MAX_RESERVATIONS));
+  emit('reservations');
+  return !exists;
+}
+
+export function removeReservation(seriesId) {
+  write('reservations', getReservations().filter(x => x.series_id !== String(seriesId)));
+  emit('reservations');
+}
+
+export function clearReservations() {
+  write('reservations', []);
+  emit('reservations');
+}
+
+// ---------- account (login) ----------
+export function getAccount() {
+  return read('account', null);
+}
+
+export function saveAccount(account) {
+  if (!account) { write('account', null); emit('account'); return null; }
+  var stored = {
+    userId: String(account.userId || ''),
+    nickname: String(account.nickname || ''),
+    avatar: String(account.avatar || ''),
+    sessionId: String(account.sessionId || ''),
+    loggedInAt: account.loggedInAt || Date.now(),
+  };
+  write('account', stored);
+  emit('account');
+  return stored;
+}
+
+export function clearAccount() {
+  write('account', null);
+  emit('account');
 }

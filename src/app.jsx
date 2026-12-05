@@ -3,6 +3,7 @@ import { RouterContext, ScreenContext } from './router.js';
 import { actionOf, isTyping } from './platform/keys.js';
 import { exitApp } from './platform/tv.js';
 import { current, focusFirst, focusElement, move } from './lib/focus.js';
+import { getSettings, subscribe } from './lib/storage.js';
 import { Sidebar } from './components/Sidebar.jsx';
 import { Toasts, toast } from './components/Toast.jsx';
 import { Dialog } from './components/Dialog.jsx';
@@ -10,12 +11,15 @@ import { Browse } from './screens/Browse.jsx';
 import { Search } from './screens/Search.jsx';
 import { History } from './screens/History.jsx';
 import { Favorites } from './screens/Favorites.jsx';
+import { Likes } from './screens/Likes.jsx';
+import { Calendar } from './screens/Calendar.jsx';
 import { Settings } from './screens/Settings.jsx';
 import { Detail } from './screens/Detail.jsx';
 import { Player } from './screens/Player.jsx';
+import { Login } from './screens/Login.jsx';
 
-const SCREENS = { browse: Browse, search: Search, history: History, favorites: Favorites, settings: Settings, detail: Detail, player: Player };
-const TABS = ['browse', 'search', 'history', 'favorites', 'settings'];
+const SCREENS = { browse: Browse, search: Search, history: History, favorites: Favorites, likes: Likes, calendar: Calendar, settings: Settings, detail: Detail, player: Player, login: Login };
+const TABS = ['browse', 'search', 'history', 'favorites', 'likes', 'calendar', 'settings'];
 let nextId = 1;
 
 function Screen({ entry, active, children }) {
@@ -53,11 +57,13 @@ export function App() {
   // One stack per visit: [root tab screen, ...pushed detail/player screens]
   const [stack, setStack] = useState([{ id: nextId++, name: 'browse', props: {} }]);
   const [exitAsk, setExitAsk] = useState(false);
+  const [theme, setTheme] = useState(function () { return getSettings().theme || 'dark'; });
+  useEffect(function () { return subscribe(function (kind) { if (kind === 'settings') setTheme(getSettings().theme || 'dark'); }); }, []);
   const handlers = useRef([]);
   const stackRef = useRef(stack);
   stackRef.current = stack;
   const top = stack[stack.length - 1];
-  const fullscreen = top.name === 'detail' || top.name === 'player';
+  const fullscreen = top.name === 'detail' || top.name === 'player' || top.name === 'login';
 
   const router = useMemo(() => ({
     push(name, props) {
@@ -133,7 +139,7 @@ export function App() {
 
   return (
     <RouterContext.Provider value={router}>
-      <div class={'app' + (fullscreen ? ' is-fullscreen' : '')}>
+      <div class={'app' + (fullscreen ? ' is-fullscreen' : '') + (theme === 'light' ? ' theme-light' : '')}>
         {!fullscreen && <Sidebar tab={tab} />}
         <main class="stage">
           {stack.map((entry, i) => {

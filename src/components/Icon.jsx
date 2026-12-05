@@ -17,6 +17,14 @@ const PATHS = {
   trash: <path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13" />,
   back: <path d="M14.5 5.5L8 12l6.5 6.5" />,
   fire: <path d="M12 21c-4 0-6.5-2.7-6.5-6.2C5.5 10 10 8.5 10 3.5c3 1.7 4.5 4.5 4 7 1-.5 1.8-1.5 2-2.8 1.6 1.6 2.5 3.8 2.5 6.6 0 3.9-2.6 6.7-6.5 6.7z" />,
+  thumbUp: <g><path d="M7 22V11l3.5-8a2 2 0 0 1 1.9-1h.1a2 2 0 0 1 2 2v5h4.3a2 2 0 0 1 2 2.3l-1.3 7a2 2 0 0 1-2 1.7H7z" /><path d="M7 11H4a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3" /></g>,
+  thumbUpFill: <g><path fill="currentColor" d="M7 22V11l3.5-8a2 2 0 0 1 1.9-1h.1a2 2 0 0 1 2 2v5h4.3a2 2 0 0 1 2 2.3l-1.3 7a2 2 0 0 1-2 1.7H7z" /><path fill="currentColor" d="M7 11H4a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3" /></g>,
+  share: <g><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4" /></g>,
+  calendar: <g><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></g>,
+  user: <g><circle cx="12" cy="8" r="4" /><path d="M4 21v-1a6 6 0 0 1 12 0v1" /><path d="M16 3.13a4 4 0 0 1 0 7.75M21 21v-1a4 4 0 0 0-3-3.87" /></g>,
+  userCircle: <g><circle cx="12" cy="12" r="10" /><circle cx="12" cy="10" r="3" /><path d="M7 20.66A6 6 0 0 1 12 17a6 6 0 0 1 5 3.66" /></g>,
+  logout: <g><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><path d="M16 17l5-5-5-5" /><path d="M21 12H9" /></g>,
+  qrcode: <g><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /><path d="M14 14h3v3h-3zM20 14v3h-3M14 20h3M20 20h0" /></g>,
 };
 
 export function Icon({ name, class: cls }) {
