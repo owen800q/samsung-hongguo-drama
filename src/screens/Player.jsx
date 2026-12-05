@@ -8,6 +8,7 @@ import { errorMessage, formatClock, formatPicture, formatTime } from '../lib/for
 import { setScreenSaver } from '../platform/tv.js';
 import { Icon } from '../components/Icon.jsx';
 import { Danmaku } from '../components/Danmaku.jsx';
+import { fetchDanmaku } from '../sources/comments.js';
 import { focusElement, focusFirst } from '../lib/focus.js';
 
 const RATES = [0.75, 1, 1.25, 1.5, 2];
@@ -52,6 +53,10 @@ export function Player({ series, index: startIndex, fromStart }) {
   // Shown with the controls: the actual decoded size (not the source's best quality) and a clock.
   const [picture, setPicture] = useState({ width: 0, height: 0 });
   const [now, setNow] = useState(() => new Date());
+  const [dmComments, setDmComments] = useState([]);
+  const dmFetched = useRef([]);
+  const dmFetching = useRef(false);
+  const dmEpoch = useRef(0);
   const osdTimer = useRef(0);
   const seekTimer = useRef(0);
   const seekRef = useRef(null);
@@ -114,6 +119,10 @@ export function Player({ series, index: startIndex, fromStart }) {
     setTime({ current: 0, duration: 0, buffered: 0 });
     setUpNext(false);
     setSeekTarget(null);
+    setDmComments([]);
+    dmFetched.current = [];
+    dmFetching.current = false;
+    dmEpoch.current++;
     seekRef.current = null;
     started.current = false;
     clearTimeout(seekTimer.current);
@@ -275,6 +284,32 @@ export function Player({ series, index: startIndex, fromStart }) {
     prefetched.current = '';
   }
 
+  // ---------- danmaku fetch (30-second windows, like the desktop app) ----------
+  useEffect(function () {
+    if (!danmakuOn || status !== 'playing' || !episode || dmFetching.current) return;
+    var nowMs = Math.floor(time.current * 1000);
+    var covered = dmFetched.current.some(function (w) { return w[0] <= nowMs && nowMs < w[1] - 3000; });
+    if (covered) return;
+    var epoch = dmEpoch.current;
+    dmFetching.current = true;
+    var last = dmFetched.current.length > 0 ? dmFetched.current[dmFetched.current.length - 1] : null;
+    var startMs = last && last[1] > nowMs ? last[1] : Math.floor(nowMs / 30000) * 30000;
+    var endMs = startMs + 30000;
+    fetchDanmaku(episode.vid, startMs, endMs).then(function (res) {
+      if (epoch !== dmEpoch.current) return;
+      dmFetching.current = false;
+      dmFetched.current = dmFetched.current.concat([[startMs, res.nextMs || endMs]]);
+      if (!res.items || !res.items.length) return;
+      setDmComments(function (prev) {
+        var ids = {};
+        for (var i = 0; i < prev.length; i++) ids[prev[i].id] = true;
+        var added = res.items.filter(function (c) { return !ids[c.id]; });
+        if (!added.length) return prev;
+        return prev.concat(added).sort(function (a, b) { return a.time - b.time; });
+      });
+    });
+  }, [danmakuOn, status, time.current, episode]);
+
   // ---------- actions ----------
   function togglePlay() {
     const v = video.current;
@@ -428,7 +463,7 @@ export function Player({ series, index: startIndex, fromStart }) {
     <div class={'player' + (osd || status !== 'playing' ? ' osd-visible' : '')}>
       <video ref={video} class="player-video" preload="auto" playsinline />
 
-      <Danmaku enabled={danmakuOn && status === 'playing'} currentTime={time.current} comments={[]} />
+      <Danmaku enabled={danmakuOn && status === 'playing'} currentTime={time.current} comments={dmComments} />
 
       {busy && status !== 'error' && (
         <div class="player-loading">
