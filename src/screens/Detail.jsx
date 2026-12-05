@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useRouter, useActive } from '../router.js';
 import { fetchSeries, findNextSeasons } from '../sources/index.js';
-import { getFavorites, getHistory, getHistoryEntry, isFavorite, toggleFavorite, updateFavorite, subscribe } from '../lib/storage.js';
+import { getFavorites, getHistory, getHistoryEntry, isFavorite, isLiked, toggleFavorite, toggleLike, updateFavorite, subscribe } from '../lib/storage.js';
 import { SOURCE_LABEL, errorMessage } from '../lib/format.js';
 import { Icon } from '../components/Icon.jsx';
 import { Empty, Spinner } from '../components/Status.jsx';
@@ -16,6 +16,7 @@ export function Detail({ series: initial }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [fav, setFav] = useState(() => isFavorite(initial.series_id));
+  const [liked, setLiked] = useState(() => isLiked(initial.series_id));
   const [history, setHistory] = useState(() => getHistoryEntry(initial.series_id));
   const [range, setRange] = useState(0);
   const [coverBroken, setCoverBroken] = useState(false);
@@ -39,6 +40,7 @@ export function Detail({ series: initial }) {
   useEffect(() => subscribe(kind => {
     if (kind === 'history') setHistory(getHistoryEntry(initial.series_id));
     if (kind === 'favorites') setFav(isFavorite(initial.series_id));
+    if (kind === 'likes') setLiked(isLiked(initial.series_id));
   }), [initial.series_id]);
   // Coming back from the player: the resume button text changes, keep focus on it.
   useEffect(() => { if (active) setHistory(getHistoryEntry(initial.series_id)); }, [active]);
@@ -81,6 +83,12 @@ export function Detail({ series: initial }) {
     toast(on ? '已加入我的追剧，更新会在「我的追剧」提醒' : '已取消追剧');
   }
 
+  function onLike() {
+    const on = toggleLike(Object.assign({}, view, { total }));
+    setLiked(on);
+    toast(on ? '已点赞' : '已取消点赞');
+  }
+
   useEffect(() => {
     if (data && active) setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) focusFirst('.screen.is-active [data-autofocus]'); }, 30);
   }, [data]);
@@ -111,6 +119,9 @@ export function Detail({ series: initial }) {
             )}
             <button type="button" tabIndex={-1} class={'btn btn-lg focusable' + (fav ? ' is-on' : '')} onClick={onFavorite}>
               <Icon name={fav ? 'heartFill' : 'heart'} />{fav ? '已追剧' : '追剧'}
+            </button>
+            <button type="button" tabIndex={-1} class={'btn btn-lg focusable' + (liked ? ' is-on' : '')} onClick={onLike}>
+              <Icon name={liked ? 'thumbUpFill' : 'thumbUp'} />{liked ? '已点赞' : '点赞'}
             </button>
             {/* Not disabled while searching: a disabled button would drop the remote's focus. */}
             <button type="button" tabIndex={-1} class="btn btn-lg focusable" disabled={!view.series_title} onClick={findSequels}>
