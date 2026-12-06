@@ -10,6 +10,25 @@ const TV_UA = 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) AppleWebKit/537.36 (KHTM
 const SKIP_REQUEST = new Set(['host', 'origin', 'referer', 'cookie', 'connection', 'content-length', 'accept-encoding', 'user-agent']);
 const SKIP_RESPONSE = new Set(['content-encoding', 'content-length', 'transfer-encoding', 'connection', 'set-cookie', 'access-control-allow-origin']);
 
+// Minimal cookie jar for the passport flow in dev mode: stores cookies from
+// hongguoduanju.com responses and replays them on subsequent requests.
+const passportJar = Object.create(null);
+function storePassportCookies(hostname, response) {
+  if (hostname !== 'hongguoduanju.com') return;
+  try {
+    const list = typeof response.headers.getSetCookie === 'function' ? response.headers.getSetCookie() : [];
+    for (const c of list) {
+      const pair = c.split(';')[0].trim();
+      const eq = pair.indexOf('=');
+      if (eq > 0) passportJar[pair.slice(0, eq)] = pair.slice(eq + 1);
+    }
+  } catch (_) {}
+}
+function passportCookie(hostname) {
+  if (hostname !== 'hongguoduanju.com') return '';
+  return Object.keys(passportJar).map(k => k + '=' + passportJar[k]).join('; ');
+}
+
 function devProxy() {
   // Also mounted on `vite preview`, so the production bundle can be checked in old browsers.
   const mount = server => { server.middlewares.use('/__proxy', relay); };
@@ -22,12 +41,15 @@ async function relay(req, res) {
     if (!/^https?:$/.test(target.protocol)) throw new Error('bad protocol');
     const headers = { 'user-agent': TV_UA };
     for (const [key, value] of Object.entries(req.headers)) if (!SKIP_REQUEST.has(key)) headers[key] = value;
+    const cookie = passportCookie(target.hostname);
+    if (cookie) headers['cookie'] = cookie;
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const upstream = await fetch(target, {
       method: req.method, headers, redirect: 'follow',
       body: ['GET', 'HEAD'].includes(req.method) ? undefined : Buffer.concat(chunks),
     });
+    storePassportCookies(target.hostname, upstream);
     res.statusCode = upstream.status;
     upstream.headers.forEach((value, key) => { if (!SKIP_RESPONSE.has(key)) res.setHeader(key, value); });
     const length = upstream.headers.get('content-length');
