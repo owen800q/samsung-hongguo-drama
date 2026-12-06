@@ -1,108 +1,111 @@
-// QR code login via the HongGuo passport API.
-// Flow: get_qrcode → poll check_qrconnect → extract session cookies → account info.
-// Uses the same v5-signed requests and anonymous device as playback.
-import { request, withQuery } from '../lib/http.js';
-import { getPlaybackDevice } from './playback-device.js';
-import { signPlaybackV5 } from './playback-v5.js';
+// QR code login via the HongGuo web passport API.
+// Flow: get_qrcode → poll check_qrconnect → follow redirect → account info.
+// Uses the web app credentials (aid 513755) on hongguoduanju.com.
+// On the TV, withCredentials lets the browser manage passport cookies
+// (csrf tokens, session) automatically. Through the dev proxy cookies
+// are stripped, so the full login flow only completes on the actual TV.
+import { isTV, withQuery } from '../lib/http.js';
 
-var PASSPORT_HOST = 'https://api5-normal-sinfonlineb.fqnovel.com';
+var PASSPORT_HOST = 'https://hongguoduanju.com';
 var QR_GET = PASSPORT_HOST + '/passport/web/get_qrcode/';
 var QR_CHECK = PASSPORT_HOST + '/passport/web/check_qrconnect/';
 var ACCOUNT_INFO = PASSPORT_HOST + '/passport/account/info/v2/';
 
-var PASSPORT_PROFILE = {
-  aid: '8662', app_name: 'novelread', version_code: '74332', version_name: '7.4.3.32',
-  channel: 'vivo_8662_64', device_platform: 'android', device_type: 'PGT-AN10',
-  os_version: '12', update_version_code: '74332',
+var WEB_PARAMS = {
+  aid: '513755',
+  passport_jssdk_version: '3.4.10',
+  passport_jssdk_type: 'normal',
+  account_sdk_source: 'web',
+  is_from_ttaccountsdk: '1',
+  language: 'zh',
 };
 
-function checkedUrl(value) {
-  try {
-    var url = new URL(value);
-    if (url.protocol === 'https:' && url.hostname.indexOf('.fqnovel.com') > 0) return url.href;
-  } catch (_) {}
-  throw new Error('passport URL invalid');
+function passportUrl(base, extra) {
+  return withQuery(base, Object.assign({}, WEB_PARAMS, extra));
 }
 
-function passportRequest(base, identity, extraParams) {
-  var values = Object.assign({}, PASSPORT_PROFILE, {
-    iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id,
-  }, extraParams);
-  var signed = signPlaybackV5({ base: base, values: values, body: null, now: Date.now() });
-  return { url: signed.url, headers: Object.assign({}, signed.headers, { Accept: 'application/json' }) };
-}
-
-function requestJson(url, options) {
-  url = checkedUrl(url);
-  return request(url, Object.assign({}, options, { responseType: 'text', timeout: options.timeout || 10000 }))
-    .then(function (res) {
-      if (typeof res.data === 'string' && !res.data.trim()) return {};
-      var parsed = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
-      return parsed && typeof parsed === 'object' ? parsed : {};
+function passportFetch(url, options) {
+  var opts = options || {};
+  return new Promise(function (resolve, reject) {
+    var xhr = new XMLHttpRequest();
+    var dest = isTV() ? url : '/__proxy?u=' + encodeURIComponent(url);
+    xhr.open(opts.method || 'GET', dest, true);
+    xhr.timeout = opts.timeout || 10000;
+    xhr.responseType = 'text';
+    if (isTV()) xhr.withCredentials = true;
+    var headers = opts.headers || {};
+    Object.keys(headers).forEach(function (key) {
+      try { xhr.setRequestHeader(key, headers[key]); } catch (_) {}
     });
+    xhr.onload = function () { resolve(xhr); };
+    xhr.onerror = function () { reject(new Error('网络连接失败')); };
+    xhr.ontimeout = function () { reject(new Error('请求超时')); };
+    xhr.send(null);
+  });
 }
 
-// Get a QR code for the user to scan with the HongGuo phone app.
-// Returns { token, qrcode (base64 image data), expireTime }.
+function passportJson(url, options) {
+  return passportFetch(url, options).then(function (xhr) {
+    if (xhr.status < 200 || xhr.status >= 300) throw new Error('HTTP ' + xhr.status);
+    var text = xhr.responseText || '';
+    if (!text.trim()) return {};
+    var parsed = JSON.parse(text);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  });
+}
+
 export function getQRCode() {
-  return getPlaybackDevice(requestJson).then(function (identity) {
-    var req = passportRequest(QR_GET, identity, {});
-    return requestJson(req.url, { method: 'GET', headers: req.headers });
+  var url = passportUrl(QR_GET, { next: 'https://hongguoduanju.com/' });
+  return passportJson(url, {
+    headers: { Accept: 'application/json', Referer: 'https://hongguoduanju.com/' },
   }).then(function (res) {
     var data = res.data || res;
-    if (!data || !data.token) throw new Error(data.description || '获取二维码失败');
+    if (data.error_code && Number(data.error_code) !== 0) {
+      throw new Error(data.description || res.message || '错误 ' + data.error_code);
+    }
+    if (!data.token) throw new Error('获取二维码失败');
+    var rawQr = data.qrcode || '';
     return {
       token: data.token,
-      qrcode: data.qrcode || '',
+      qrcode: rawQr.indexOf(',') >= 0 ? rawQr.slice(rawQr.indexOf(',') + 1) : rawQr,
       expireTime: Number(data.expire_time || 0),
     };
   });
 }
 
-// Poll the QR login status. Returns { status, redirectUrl }.
-// status: 'waiting' | 'scanned' | 'confirmed' | 'expired' | 'error'
 export function checkQRConnect(token) {
-  return getPlaybackDevice(requestJson).then(function (identity) {
-    var req = passportRequest(QR_CHECK, identity, { token: token, aid: '8662' });
-    return requestJson(req.url, { method: 'GET', headers: req.headers });
+  var url = passportUrl(QR_CHECK, { token: token });
+  return passportJson(url, {
+    headers: { Accept: 'application/json', Referer: 'https://hongguoduanju.com/' },
   }).then(function (res) {
     var data = res.data || res;
-    var errorCode = Number(data.error_code || res.error_code || 0);
+    var errorCode = Number(data.error_code || 0);
     var redirectUrl = data.redirect_url || '';
-    // Status can be a string or a number. The desktop app treats it as raw JSON.
     var rawStatus = data.status;
     var status = 'waiting';
-    if (rawStatus === 'confirmed' || rawStatus === '2' || rawStatus === 2) status = 'confirmed';
+    // Upstream uses '3' / 'confirmed' for success, '5' / 'expired' for expired
+    if (rawStatus === 'confirmed' || rawStatus === '3' || rawStatus === 3) status = 'confirmed';
     else if (rawStatus === 'scanned' || rawStatus === '1' || rawStatus === 1) status = 'scanned';
     else if (rawStatus === 'expired' || rawStatus === '5' || rawStatus === 5) status = 'expired';
     else if (errorCode !== 0 && errorCode !== 2046) status = 'error';
-    // errorCode 2046 means "not yet scanned" — normal waiting state
     return { status: status, redirectUrl: redirectUrl, errorCode: errorCode };
   });
 }
 
-// Extract session cookies from redirect URL after confirmed QR login.
-function extractSessionFromRedirect(redirectUrl) {
-  if (!redirectUrl) return null;
-  try {
-    var url = new URL(redirectUrl);
-    var params = url.searchParams;
-    return {
-      sessionId: params.get('session_id') || params.get('sessionid') || '',
-      userId: params.get('user_id') || params.get('uid') || '',
-    };
-  } catch (_) {
-    return null;
-  }
+// Follow the redirect chain after QR confirmation to establish session cookies.
+function followRedirect(url) {
+  if (!url || url.indexOf('hongguoduanju.com') < 0) return Promise.resolve(false);
+  return passportFetch(url, { timeout: 15000 }).then(
+    function () { return true; },
+    function () { return false; }
+  );
 }
 
-// Fetch account profile info after login.
-export function fetchAccountInfo(sessionId) {
-  return getPlaybackDevice(requestJson).then(function (identity) {
-    var req = passportRequest(ACCOUNT_INFO, identity, {});
-    var headers = Object.assign({}, req.headers);
-    if (sessionId) headers['x-tt-token'] = sessionId;
-    return requestJson(req.url, { method: 'GET', headers: headers });
+// Fetch account profile using the session cookie set by the redirect flow.
+export function fetchAccountInfo() {
+  var url = passportUrl(ACCOUNT_INFO, {});
+  return passportJson(url, {
+    headers: { Accept: 'application/json', Referer: 'https://hongguoduanju.com/' },
   }).then(function (res) {
     var data = res.data || res;
     if (!data) return null;
@@ -146,21 +149,21 @@ export function startQRLogin(onUpdate) {
       checkQRConnect(token).then(function (result) {
         if (cancelled) return;
         if (result.status === 'confirmed') {
-          var session = extractSessionFromRedirect(result.redirectUrl);
-          if (session && session.userId) {
-            fetchAccountInfo(session.sessionId).then(function (account) {
-              if (cancelled) return;
-              onUpdate({
-                phase: 'success',
-                qrcode: null,
-                message: '登录成功',
-                account: account || { userId: session.userId, nickname: '', avatar: '' },
-                sessionId: session.sessionId,
-              });
+          var redirect = result.redirectUrl
+            ? followRedirect(result.redirectUrl)
+            : Promise.resolve(true);
+          redirect.then(function () {
+            return fetchAccountInfo();
+          }).then(function (account) {
+            if (cancelled) return;
+            onUpdate({
+              phase: 'success',
+              qrcode: null,
+              message: '登录成功',
+              account: account || { userId: '', nickname: '', avatar: '' },
+              sessionId: '',
             });
-          } else {
-            onUpdate({ phase: 'success', qrcode: null, message: '登录成功', account: { userId: '', nickname: '', avatar: '' }, sessionId: '' });
-          }
+          });
         } else if (result.status === 'scanned') {
           onUpdate({ phase: 'scanned', qrcode: null, token: token, message: '已扫描，请在手机上确认登录' });
           poll(token, attempts + 1);
