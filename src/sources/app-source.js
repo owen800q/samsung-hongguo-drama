@@ -22,6 +22,10 @@
 // Lookups take turns, one second apart (upstream 6.9).
 // Upstream 8.5: the App's video_detail endpoint lists every episode of a series
 // (fetchAppEpisodeList), since the website only lists the few it shows publicly.
+// Desktop player 1.2.36: video_detail sometimes turns a device away with {"Code":110001}
+// (capitalised, inside BaseResp too) while the batch multi_video_detail endpoint still
+// answers for the same device, so the list is asked there next, and the device is
+// replaced only when both turn it away.
 // SDK protocol constants below are not user credentials.
 import { request } from '../lib/http.js';
 import { getPlaybackDevice, resetPlaybackDevice } from './playback-device.js';
@@ -37,6 +41,8 @@ const VIDEO_TAB_API = 'https://api5-normal-sinfonlineb.fqnovel.com/reading/booka
 const PRELOAD_API = 'https://reading.snssdk.com/novel/player/multi_video_model/preload/v1';
 // Upstream 8.5: a series' full episode list.
 const VIDEO_DETAIL_API = 'https://api5-normal-sinfonlineb.fqnovel.com/novel/player/video_detail/v1/';
+// Desktop player 1.2.36: the batch detail endpoint, keyed by series id.
+const MULTI_VIDEO_DETAIL_API = 'https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_detail/v1/';
 // Upstream 8.0: the single-episode model endpoint, on two further official hosts.
 const MODEL_APIS = [
   'https://api5-normal-sinfonlinea.fqnovel.com/novel/player/video_model/v1/',
@@ -158,13 +164,26 @@ export function preloadRequest(identity, videoId) {
 }
 // Upstream 8.5: the App's detail request for one series, signed and sent like the preload request.
 export function videoDetailRequest(identity, seriesId) {
-  const body = gzipStored(utf8(JSON.stringify({
+  return detailRequest(identity, VIDEO_DETAIL_API, {
     series_id: String(seriesId),
     biz_param: { caller_scene: 'single_col', detail_page_version: 0, from_video_id: '',
       need_all_video_definition: false, need_mp4_align: false, source: 4, video_id_type: 1 },
-  })));
+  });
+}
+// Desktop player 1.2.36: the batch detail request, with the body that app sends for one
+// series. It answers `data[series_id].video_data`, the same shape as video_detail.
+export function multiVideoDetailRequest(identity, seriesId) {
+  return detailRequest(identity, MULTI_VIDEO_DETAIL_API, {
+    biz_param: { detail_page_version: 0, disable_digg_stat: false, disable_video_relate_book: false,
+      need_all_video_definition: false, need_mp4_align: false, source: 7, use_os_player: false, use_server_dns: false },
+    dr_scene: 'preload',
+    series_id: String(seriesId),
+  });
+}
+function detailRequest(identity, base, payload) {
+  const body = gzipStored(utf8(JSON.stringify(payload)));
   const signed = signPlaybackV5({
-    base: VIDEO_DETAIL_API,
+    base,
     values: Object.assign({}, PRELOAD_PROFILE, { iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id }),
     body, now: Date.now(), field21: 312,
   });
@@ -299,6 +318,8 @@ let emptyLookups = 0;
 let deviceResetAt = 0;
 // Upstream 8.2: the endpoint that last gave a usable model is asked first.
 let preferredRoute = '';
+// Desktop player 1.2.36: the detail endpoint that last gave a list is asked first.
+let preferredDetailRoute = '';
 
 /** Tests only: the pause between lookups, in ms. Also forgets the last refusal and the device. */
 export function setPlaybackPacing(ms) {
@@ -308,6 +329,7 @@ export function setPlaybackPacing(ms) {
   emptyLookups = 0;
   deviceResetAt = 0;
   preferredRoute = '';
+  preferredDetailRoute = '';
   resetPlaybackDevice();
 }
 
@@ -317,27 +339,14 @@ function replaceDevice() {
   emptyLookups = 0;
 }
 
-/**
- * Upstream 8.5: every episode of a series from the App's detail endpoint, with the shared
- * anonymous device. Rejects unless the answer is this series and lists all of its episodes.
- * A device the App turns away (110001) is replaced and the request sent once more.
- */
-export async function fetchAppEpisodeList(seriesId, options = {}) {
-  const sid = String(seriesId || '');
-  if (!/^\d{1,30}$/.test(sid)) throw new Error('红果剧集编号无效');
-  const deadline = Date.now() + (options.timeout || 9000);
-  const ask = async () => {
-    const identity = await getPlaybackDevice(requestJson);
-    const req = videoDetailRequest(identity, sid);
-    return requestJson(req.url, { method: 'POST', headers: req.headers, body: req.body }, deadline, ['series_id', 'vid']);
-  };
-  let response = await ask();
-  if (Number(response.code) === DEVICE_TURNED_AWAY) {
-    replaceDevice();
-    response = await ask();
-  }
-  if (Number(response.code) !== 0) throw new Error('App 详情接口拒绝请求');
-  const data = response.data && response.data.video_data;
+/** The App's business code, wherever the answer puts it (`code`, `Code` or `BaseResp`). */
+export function appBusinessCode(response) {
+  const base = response && (response.BaseResp || response.base_resp);
+  const value = [response && response.code, response && response.Code, base && base.StatusCode].filter(v => v != null)[0];
+  return value == null ? 0 : Number(value);
+}
+
+function appEpisodeList(sid, data) {
   if (!data || String(data.series_id || '') !== sid) throw new Error('App 详情返回的剧集与请求不一致');
   const rows = Array.isArray(data.video_list) ? data.video_list : [];
   if (!rows.length) throw new Error('App 详情分集列表为空');
@@ -358,6 +367,58 @@ export async function fetchAppEpisodeList(seriesId, options = {}) {
     total: episodes.length,
     episodes,
   };
+}
+
+// Desktop player 1.2.36: video_detail first, then multi_video_detail.
+const DETAIL_ROUTES = [
+  { name: 'video_detail', build: videoDetailRequest, pick: data => data && data.video_data },
+  { name: 'multi_video_detail', build: multiVideoDetailRequest, pick: (data, sid) => data && data[sid] && data[sid].video_data },
+];
+/**
+ * Upstream 8.5: every episode of a series from the App's detail endpoints, with the shared
+ * anonymous device. Rejects unless an answer is this series and lists all of its episodes.
+ * An empty, refused or unusable answer moves on to the next endpoint; when the App turned the
+ * device away (110001), it is replaced once and both endpoints are asked again.
+ */
+export async function fetchAppEpisodeList(seriesId, options = {}) {
+  const sid = String(seriesId || '');
+  if (!/^\d{1,30}$/.test(sid)) throw new Error('红果剧集编号无效');
+  const deadline = Date.now() + (options.timeout || 12000);
+  const routes = DETAIL_ROUTES.filter(r => r.name === preferredDetailRoute).concat(DETAIL_ROUTES.filter(r => r.name !== preferredDetailRoute));
+  let lastError = null;
+  for (let round = 0; round < 2; round++) {
+    let turnedAway = false;
+    for (const route of routes) {
+      let response;
+      try {
+        const identity = await getPlaybackDevice(requestJson);
+        const req = route.build(identity, sid);
+        response = await requestJson(req.url, { method: 'POST', headers: req.headers, body: req.body }, deadline, ['series_id', 'vid']);
+      } catch (error) {
+        // No answer at all, or HTTP 403/429: the other endpoint would fare no better.
+        if (error && (error.network || error.rejected)) throw error;
+        // An empty answer says less than an earlier refusal or bad list: keep that one.
+        if (!lastError || !(error && error.empty)) lastError = error;
+        continue;
+      }
+      const code = appBusinessCode(response);
+      if (code === DEVICE_TURNED_AWAY) turnedAway = true;
+      if (code !== 0) {
+        lastError = new Error('App 详情接口拒绝请求（' + code + '）');
+        continue;
+      }
+      try {
+        const list = appEpisodeList(sid, route.pick(response.data, sid));
+        preferredDetailRoute = route.name;
+        return list;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (!turnedAway || round) break;
+    replaceDevice();
+  }
+  throw lastError || new Error('App 详情接口未返回分集');
 }
 
 /**

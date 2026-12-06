@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { setTransport } from '../src/lib/http.js';
 import { getPlayInfo, fetchSeries } from '../src/sources/index.js';
 import { fetchEpisodeList, parseEpisodeListHtml } from '../src/sources/hongguo.js';
-import { videoDetailRequest, fetchAppEpisodeList, preserveLargeJsonIntegers, setPlaybackPacing } from '../src/sources/app-source.js';
+import { videoDetailRequest, multiVideoDetailRequest, appBusinessCode, fetchAppEpisodeList, preserveLargeJsonIntegers, setPlaybackPacing } from '../src/sources/app-source.js';
 
 const SID = '7710503618658454553';
 const TOKENS = ['v1_OrVn8y1MeMEceiaS9W_vEwgRLqA', 'v1_pJI0GeMn7pTPZTxhN0yZHzstMLU', 'v1_oAEoWW_gX3fXX5IbNxyIKIoIZU4'];
@@ -23,8 +23,15 @@ const appDetail = ({ vids = VIDS, count = vids.length, sid = SID, code = 0, extr
   ',"series_title":"App 剧名","series_cover":"https://p3.example.com/app.image","series_intro":"App 简介","episode_cnt":' + count + ',"video_list":[' +
   vids.map((vid, i) => '{"vid":' + vid + ',"vid_index":' + (i + 1) + ',"series_id":"' + sid + '","title":"每集都一样的简介","disable_play":' + (i === 4) + extra + '}').reverse().join(',') + ']}}}';
 
-/** `web(url)` answers the website's pages, `detail()` the App's detail endpoint, `fallback(item)` the public stream. */
-function fake({ web = () => ({ data: page() }), detail = () => appDetail(), fallback = () => ({ status: 400, data: '{"error":"public_fallback_unavailable"}' }) } = {}) {
+// The batch endpoint wraps the same video_data in an object keyed by series id.
+const multiDetail = options => {
+  const one = appDetail(options);
+  const sid = (options && options.sid) || SID;
+  return one.replace('"data":{"video_data":', '"data":{"' + sid + '":{"video_data":').replace(/}$/, '}}');
+};
+
+/** `web(url)` answers the website's pages, `detail()` the App's detail endpoint, `multi()` its batch one, `fallback(item)` the public stream. */
+function fake({ web = () => ({ data: page() }), detail = () => appDetail(), multi = () => '', fallback = () => ({ status: 400, data: '{"error":"public_fallback_unavailable"}' }) } = {}) {
   const log = [];
   setTransport(async (url, options) => {
     const reply = (status, data) => ({ status, data, url, header: () => null });
@@ -40,6 +47,7 @@ function fake({ web = () => ({ data: page() }), detail = () => appDetail(), fall
       return reply(answer.status || 200, answer.data || '');
     }
     if (/device_register/.test(url)) { log.push('register'); return reply(200, JSON.stringify(REGISTERED)); }
+    if (/multi_video_detail\/v1/.test(url)) { log.push('multi'); return reply(200, multi(url, options)); }
     if (/video_detail\/v1/.test(url)) { log.push('detail'); return reply(200, detail(url, options)); }
     if (/api5-normal|reading\.snssdk\.com/.test(url)) { log.push('app'); return reply(200, ''); }
     return reply(404, '');
@@ -101,14 +109,67 @@ test('an App detail answer that is not this whole series is refused', async () =
   }
 });
 
-test('a device the App turns away is replaced once for the detail request', async () => {
-  let asked = 0;
-  let log = fake({ detail: () => (++asked === 1 ? appDetail({ code: 110001 }) : appDetail()) });
+test('the batch detail request is a signed gzip POST with the desktop body', () => {
+  const identity = { device_id: REGISTERED.device_id_str, iid: REGISTERED.install_id_str, cdid: '00000000-0000-4000-8000-000000000000' };
+  const signed = multiVideoDetailRequest(identity, SID);
+  const url = new URL(signed.url);
+  assert.equal(url.origin + url.pathname, 'https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_detail/v1/');
+  assert.equal(url.searchParams.get('device_id'), identity.device_id);
+  assert.deepEqual(JSON.parse(zlib.gunzipSync(Buffer.from(signed.body)).toString()), {
+    biz_param: { detail_page_version: 0, disable_digg_stat: false, disable_video_relate_book: false,
+      need_all_video_definition: false, need_mp4_align: false, source: 7, use_os_player: false, use_server_dns: false },
+    dr_scene: 'preload',
+    series_id: SID,
+  });
+  assert.equal(signed.headers['x-ss-stub'].toLowerCase(), createHash('md5').update(signed.body).digest('hex'));
+});
+
+test('the business code is read from code, Code or BaseResp', () => {
+  assert.equal(appBusinessCode({ code: 0 }), 0);
+  assert.equal(appBusinessCode({ Code: 110001, Message: '未知异常', BaseResp: { StatusCode: 110001 } }), 110001);
+  assert.equal(appBusinessCode({ BaseResp: { StatusCode: 100001 } }), 100001);
+  assert.equal(appBusinessCode({ data: {} }), 0);
+});
+
+// Seen in December 2026: video_detail answers {"Code":110001} for a device that the batch
+// endpoint still serves, which the TV used to show as "App 接口未返回完整分集".
+const TURNED_AWAY = '{\n\t"Code": 110001,\n\t"Message": "未知异常",\n\t"BaseResp": {\n\t\t"StatusMessage": "unknown error",\n\t\t"StatusCode": 110001\n\t}\n}';
+
+test('a capitalised 110001 from video_detail is answered by the batch endpoint, which is then asked first', async () => {
+  const log = fake({ detail: () => TURNED_AWAY, multi: () => multiDetail() });
+  const list = await fetchAppEpisodeList(SID);
+  assert.deepEqual(list.episodes.map(e => e.vid), VIDS);
+  assert.deepEqual([list.series_title, list.total], ['App 剧名', 5]);
+  assert.deepEqual(log, ['register', 'detail', 'multi']);
+  // The same TV asks the endpoint that answered first next time.
+  log.length = 0;
   assert.equal((await fetchAppEpisodeList(SID)).total, 5);
-  assert.deepEqual(log, ['register', 'detail', 'register', 'detail']);
-  log = fake({ detail: () => appDetail({ code: 110001 }) });
-  await assert.rejects(fetchAppEpisodeList(SID), /拒绝请求/);
-  assert.deepEqual(log, ['register', 'detail', 'register', 'detail']);
+  assert.deepEqual(log, ['multi']);
+});
+
+test('empty, refused or unusable video_detail answers fall back to the batch endpoint', async () => {
+  for (const answer of ['', appDetail({ code: 5 }), appDetail({ count: VIDS.length + 1 }), '{"BaseResp":{"StatusCode":100001},"code":100001}']) {
+    const log = fake({ detail: () => answer, multi: () => multiDetail() });
+    assert.equal((await fetchAppEpisodeList(SID)).total, 5, answer);
+    assert.deepEqual(log, ['register', 'detail', 'multi']);
+  }
+  // A batch answer for another series is not taken for this one.
+  fake({ detail: () => '', multi: () => multiDetail({ sid: '7000000000000000001' }) });
+  await assert.rejects(fetchAppEpisodeList(SID), /不一致/);
+});
+
+test('a device both endpoints turn away is replaced once', async () => {
+  let asked = 0;
+  let log = fake({ detail: () => (++asked === 1 ? TURNED_AWAY : appDetail()), multi: () => appDetail({ code: 110001 }) });
+  assert.equal((await fetchAppEpisodeList(SID)).total, 5);
+  assert.deepEqual(log, ['register', 'detail', 'multi', 'register', 'detail']);
+  log = fake({ detail: () => TURNED_AWAY, multi: () => TURNED_AWAY });
+  await assert.rejects(fetchAppEpisodeList(SID), /拒绝请求（110001）/);
+  assert.deepEqual(log, ['register', 'detail', 'multi', 'register', 'detail', 'multi']);
+  // Without 110001 the device is kept.
+  log = fake({ detail: () => '', multi: () => '' });
+  await assert.rejects(fetchAppEpisodeList(SID), /空响应/);
+  assert.deepEqual(log, ['register', 'detail', 'multi']);
 });
 
 test('a page of public tokens is read as an incomplete list', () => {
