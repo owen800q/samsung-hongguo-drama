@@ -415,6 +415,9 @@ try {
   hgs.on('pageerror', e => errors.push('hongguo search page: ' + e));
   const apiPages = [];
   hgs.on('request', r => { const m = /\/api\/search\/result\?.*page=(\d+)/.exec(r.url()); if (m) apiPages.push(Number(m[1])); });
+  // Refused by the website, the search pages through the App instead: count its cursor pages.
+  let appSearchPages = 0;
+  hgs.on('request', r => { if (/\/bookapi\/search\/tab\/v1\/\?.*[?&]search_id=/.test(r.url())) appSearchPages++; });
   const hpress = async (k, n = 1) => { for (let i = 0; i < n; i++) { await hgs.keyboard.press(k); await hgs.waitForTimeout(300); } };
   await hgs.goto(URL_);
   await hgs.waitForSelector('.sidebar-item', { timeout: 30000 });
@@ -453,7 +456,7 @@ try {
   for (let i = 0; i < 4; i++) await hpress('ArrowDown');
   await hgs.waitForFunction(n => document.querySelectorAll('[data-focus-group="search-grid"] .poster').length > n, firstPage, { timeout: 30000 }).catch(() => {});
   const grown = await hgs.evaluate(() => document.querySelectorAll('[data-focus-group="search-grid"] .poster').length);
-  check('scrolling down loads the next 红果 search page', grown > firstPage && apiPages.indexOf(2) >= 0, firstPage + ' -> ' + grown + ' pages ' + apiPages.join(','));
+  check('scrolling down loads the next 红果 search page', grown > firstPage && (apiPages.indexOf(2) >= 0 || appSearchPages > 0), firstPage + ' -> ' + grown + ' pages ' + apiPages.join(',') + ' App pages ' + appSearchPages);
   await hgs.close();
 
   // The App source comes first: when it answers, its stream is decrypted and played, and

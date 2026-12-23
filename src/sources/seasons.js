@@ -98,13 +98,17 @@ export function hasTitleMatch(results, keyword) {
  * the other results, those found by a looser search (`fuzzy`) come first.
  */
 export function rankResults(results, keyword) {
-  const seen = new Set();
-  return results.filter(r => {
-    const key = (r && r.source) + ':' + (r && r.series_id);
-    if (!r || !r.series_id || !r.series_title || seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  }).map((r, i) => ({ r, i, rel: relevance(r.series_title, keyword) }))
+  const seen = new Map();
+  results.forEach((r, i) => {
+    if (!r || !r.series_id || !r.series_title) return;
+    const key = r.source + ':' + r.series_id;
+    const rel = relevance(r.series_title, keyword);
+    const kept = seen.get(key);
+    // A renamed series can come under both names: keep the one that matches the keyword.
+    if (!kept) seen.set(key, { r, i, rel });
+    else if (rel < kept.rel) { kept.r = r; kept.rel = rel; }
+  });
+  return Array.from(seen.values())
     .sort((a, b) => a.rel - b.rel || (a.rel === 2 && !!a.r.fuzzy !== !!b.r.fuzzy ? (a.r.fuzzy ? -1 : 1) : 0) || a.i - b.i)
     .map(x => Object.assign({}, x.r, { relevance: x.rel }));
 }

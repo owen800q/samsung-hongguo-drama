@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTransport } from '../src/lib/http.js';
 import { search } from '../src/sources/hongguo.js';
+import { rankResults } from '../src/sources/seasons.js';
 import { setPlaybackPacing } from '../src/sources/app-source.js';
 
 const cell = (id, title) => '{"show_type":369,"video_data":[{"series_id":"' + id + '","title":"' + title + '","rec_text":"3358万热度","episode_cnt":109,'
@@ -77,4 +78,10 @@ test('a device the App turns away is replaced once; another refusal is reported'
   assert.equal(r.success, false);
   assert.match(r.error, /红果搜索暂不可用/);
   assert.equal(calls.app.length, 2);
+});
+
+test('a series found under two names is kept under the one that matches the keyword', () => {
+  const r = (series_id, series_title) => ({ series_id, series_title, source: 'hongguo' });
+  const ranked = rankResults([r('1', '旧名'), r('2', '新名第二季'), r('2', '旧名第二季'), r('1', '新名')], '旧名');
+  assert.deepEqual(ranked.map(x => [x.series_id, x.series_title]), [['1', '旧名'], ['2', '旧名第二季']]);
 });
