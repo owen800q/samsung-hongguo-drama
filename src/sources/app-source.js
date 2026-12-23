@@ -43,6 +43,8 @@ const PRELOAD_API = 'https://reading.snssdk.com/novel/player/multi_video_model/p
 const VIDEO_DETAIL_API = 'https://api5-normal-sinfonlineb.fqnovel.com/novel/player/video_detail/v1/';
 // Desktop player 1.2.36: the batch detail endpoint, keyed by series id.
 const MULTI_VIDEO_DETAIL_API = 'https://api5-normal-sinfonlineb.fqnovel.com/novel/player/multi_video_detail/v1/';
+// Desktop player 1.2.38: the App's own search.
+const SEARCH_TAB_API = 'https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/search/tab/v1/';
 // Upstream 8.0: the single-episode model endpoint, on two further official hosts.
 const MODEL_APIS = [
   'https://api5-normal-sinfonlinea.fqnovel.com/novel/player/video_model/v1/',
@@ -419,6 +421,51 @@ export async function fetchAppEpisodeList(seriesId, options = {}) {
     replaceDevice();
   }
   throw lastError || new Error('App 详情接口未返回分集');
+}
+
+// The App's 综合 tab, the one that carries the series.
+const SEARCH_TAB = 11;
+/** One page of the App's search. `cursor` is what the page before it returned, or null for the first. */
+export function searchTabRequest(identity, keyword, cursor) {
+  const values = Object.assign({}, PLAYER_PROFILE, {
+    iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id,
+    bookshelf_search_plan: '4', use_correct: 'true', query: String(keyword), count: '10',
+    offset: cursor ? cursor.offset : '0', tab_type: String(SEARCH_TAB),
+  });
+  // Without these two, a later page repeats the results from the start.
+  if (cursor) { values.search_id = cursor.search_id; values.passback = cursor.passback; }
+  const signed = signPlaybackV5({ base: SEARCH_TAB_API, values, body: null, now: Date.now() });
+  return { url: signed.url, method: 'GET', headers: Object.assign({}, signed.headers, { Accept: 'application/json' }) };
+}
+/**
+ * Desktop player 1.2.38: one page of the App's search, with the shared anonymous device →
+ * { videos, next }, `next` being the cursor of the following page or null on the last one.
+ * A device the App turns away (110001) is replaced once.
+ */
+export async function fetchAppSearch(keyword, cursor, deadline) {
+  for (let round = 0; ; round++) {
+    const identity = await getPlaybackDevice(requestJson);
+    const req = searchTabRequest(identity, keyword, cursor);
+    const response = await requestJson(req.url, { method: req.method, headers: req.headers }, deadline, ['series_id']);
+    const code = appBusinessCode(response);
+    if (code === DEVICE_TURNED_AWAY && !round) { replaceDevice(); continue; }
+    if (code !== 0) throw new Error('App 搜索接口拒绝请求（' + code + '）');
+    const tab = (Array.isArray(response.search_tabs) ? response.search_tabs : []).filter(t => t && Number(t.tab_type) === SEARCH_TAB)[0];
+    if (!tab) throw new Error('App 搜索接口返回异常数据');
+    const videos = [];
+    const collect = cells => (Array.isArray(cells) ? cells : []).forEach(cell => {
+      if (!cell) return;
+      // Posts and single clips are listed too; only a series carries `video_detail`.
+      (Array.isArray(cell.video_data) ? cell.video_data : []).forEach(v => { if (v && v.video_detail) videos.push(v); });
+      // A card such as 系列剧 (the other seasons) keeps its series in a JSON string.
+      const card = typeof cell.lynx_data === 'string' ? jsonBody(cell.lynx_data) : null;
+      if (card) collect(card.cell_data);
+    });
+    collect(tab.data);
+    const offset = Number(tab.next_offset);
+    const more = tab.has_more === true && offset > Number(cursor ? cursor.offset : 0) && !!tab.search_id;
+    return { videos, next: more ? { offset: String(offset), search_id: String(tab.search_id), passback: str(tab.passback) } : null };
+  }
 }
 
 /**

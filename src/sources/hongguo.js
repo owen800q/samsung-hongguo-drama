@@ -5,7 +5,7 @@
 // used to ask the website's public stream.
 import { CancelToken, getJson, getText, request, memo, withQuery } from '../lib/http.js';
 import { decodeHtml, httpsUrl, isPublicMediaUrl, readRouterData, uniqueBy } from './util.js';
-import { fetchAppPlayUrl, fetchAppEpisodeList } from './app-source.js';
+import { fetchAppPlayUrl, fetchAppEpisodeList, fetchAppSearch } from './app-source.js';
 
 const SITE = 'https://hongguoduanju.com';
 const episodesCache = memo(60000, 32);
@@ -389,8 +389,7 @@ export async function resolveSeriesId(input) {
   throw new Error('无法从链接解析剧集 ID');
 }
 
-// The search page is an empty shell; its script fetches this endpoint, which needs no
-// signature, cookie or Referer. It pages 10 results at a time and sometimes hangs or
+// The search page is an empty shell; its script fetches this endpoint. It pages 10 results at a time and sometimes hangs or
 // answers 502, so each page gets one retry and successful pages are kept for a minute.
 const SEARCH_API = SITE + '/api/search/result';
 const searchCache = memo(60000, 30);
@@ -446,8 +445,62 @@ export function parseSearchResponse(payload) {
   };
 }
 
+/** One series of the App's search → the same shape as a website result. */
+function appSearchResult(v) {
+  const detail = v.video_detail;
+  let categories = [];
+  try { categories = JSON.parse(v.category_schema || detail.category_schema || '[]'); } catch (_) {}
+  return {
+    series_id: String(v.series_id || detail.series_id_str || '').trim(),
+    // `title` is the name the search matched; a renamed series has another one in its detail.
+    series_title: decodeHtml(String(v.title || detail.series_title || '')).trim(),
+    cover: httpsUrl(normalizeVideoUrl(detail.series_cover || v.cover || '')),
+    episode_count: searchCount(v) || searchCount(detail),
+    tags: (Array.isArray(categories) ? categories : []).map(c => c && c.name).filter(t => typeof t === 'string' && t).slice(0, 4),
+    intro: typeof detail.series_intro === 'string' ? decodeHtml(detail.series_intro) : '',
+    heat: /热度/.test(v.rec_text) ? String(v.rec_text) : '',
+    source: 'hongguo',
+  };
+}
+
+// Since December 2026 the website turns away search requests without the tokens its own page
+// script makes (HTTP 444). The App's search answers then (desktop player 1.2.38), and the
+// website is not asked again for a while.
+const SITE_REFUSED_MS = 600000;
+let siteRefusedUntil = 0;
+// The App pages by a cursor from the page before: keyword → { page: cursor }.
+const appCursors = new Map();
+
+async function fetchAppSearchPage(kw, page, deadline) {
+  const limit = Math.min(deadline || Infinity, Date.now() + 10000);
+  let cursors = page > 1 ? appCursors.get(kw) : null;
+  // The first page, or the website answered the earlier ones: start from the App's first page.
+  if (!cursors || !(page in cursors)) cursors = { 1: null };
+  let at = page in cursors ? page : 1;
+  for (; ; at++) {
+    const answer = await fetchAppSearch(kw, cursors[at], limit);
+    if (answer.next) cursors[at + 1] = answer.next;
+    appCursors.delete(kw);
+    appCursors.set(kw, cursors);
+    if (appCursors.size > 30) appCursors.delete(appCursors.keys().next().value);
+    if (at < page && answer.next) continue;
+    const results = at < page ? [] : uniqueBy(answer.videos.map(appSearchResult).filter(r => /^\d{6,30}$/.test(r.series_id) && r.series_title), r => r.series_id);
+    return { results, total: results.length, totalPages: 0, page, hasMore: !!answer.next };
+  }
+}
+
+async function appSearchPage(kw, page, deadline) {
+  try {
+    return await fetchAppSearchPage(kw, page, deadline);
+  } catch (error) {
+    throw searchError(error && error.network ? (error.timedOut ? '红果搜索超时，请稍后重试' : '红果搜索失败，请检查网络后重试')
+      : '红果搜索暂不可用：官网拒绝了请求，App 搜索也没有返回结果，请稍后重试', false);
+  }
+}
+
 async function fetchSearchPage(kw, page, deadline) {
   let lastError = null;
+  if (Date.now() < siteRefusedUntil) return appSearchPage(kw, page, deadline);
   for (let attempt = 0; attempt < 2; attempt++) {
     const left = deadline ? deadline - Date.now() : Infinity;
     if (left < 1000) { lastError = lastError || searchError('红果搜索超时，请稍后重试', false); break; }
@@ -457,6 +510,10 @@ async function fetchSearchPage(kw, page, deadline) {
       return parseSearchResponse(data);
     } catch (error) {
       const status = error && error.status;
+      if (status === 403 || status === 444) {
+        siteRefusedUntil = Date.now() + SITE_REFUSED_MS;
+        return appSearchPage(kw, page, deadline);
+      }
       lastError = error && error.retry !== undefined ? error
         : error && error.message === '请求超时' ? searchError('红果搜索超时，请稍后重试', true)
         : status === 429 ? searchError('红果搜索请求过于频繁，请稍后重试', true)
