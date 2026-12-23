@@ -322,8 +322,8 @@ h1, h2, p { margin: 0; }
 /* ---------- danmaku ---------- */
 .danmaku-layer { position: absolute; top: 60px; left: 0; right: 0; bottom: 200px; overflow: hidden; pointer-events: none; z-index: 3; }
 .danmaku-item { position: absolute; white-space: nowrap; font-size: 28px; font-weight: 600; color: #fff; text-shadow: 1px 1px 2px #000, -1px -1px 2px #000; -webkit-animation: danmaku-scroll 8s linear forwards; animation: danmaku-scroll 8s linear forwards; will-change: transform; }
-@-webkit-keyframes danmaku-scroll { from { -webkit-transform: translateX(100%); } to { -webkit-transform: translateX(-100%); } }
-@keyframes danmaku-scroll { from { transform: translateX(100%); } to { transform: translateX(-100%); } }
+@-webkit-keyframes danmaku-scroll { from { -webkit-transform: translateX(1920px); } to { -webkit-transform: translateX(-100%); } }
+@keyframes danmaku-scroll { from { transform: translateX(1920px); } to { transform: translateX(-100%); } }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation-duration: 0.01ms !important; }
