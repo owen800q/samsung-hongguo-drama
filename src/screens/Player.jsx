@@ -284,7 +284,7 @@ export function Player({ series, index: startIndex, fromStart }) {
     prefetched.current = '';
   }
 
-  // ---------- danmaku fetch (30-second windows, like the desktop app) ----------
+  // ---------- danmaku fetch (each answer says where the next one starts; 30 s when it does not) ----------
   useEffect(function () {
     if (!danmakuOn || status !== 'playing' || !episode || dmFetching.current) return;
     var nowMs = Math.floor(time.current * 1000);
@@ -295,7 +295,7 @@ export function Player({ series, index: startIndex, fromStart }) {
     var last = dmFetched.current.length > 0 ? dmFetched.current[dmFetched.current.length - 1] : null;
     var startMs = last && last[1] > nowMs ? last[1] : Math.floor(nowMs / 30000) * 30000;
     var endMs = startMs + 30000;
-    fetchDanmaku(episode.vid, startMs, endMs).then(function (res) {
+    fetchDanmaku(series.series_id, episode.vid, startMs).then(function (res) {
       if (epoch !== dmEpoch.current) return;
       dmFetching.current = false;
       dmFetched.current = dmFetched.current.concat([[startMs, res.nextMs || endMs]]);

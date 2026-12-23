@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { useNodeTransport } from './node-transport.js';
 import { browseList, search, fetchSeries, getPlayInfo, browseCategories, findNextSeasons } from '../src/sources/index.js';
 import { seasonTitle } from '../src/sources/seasons.js';
+import { fetchDanmaku } from '../src/sources/comments.js';
 
 useNodeTransport();
 const retry = async fn => { try { return await fn(); } catch (e) { await new Promise(r => setTimeout(r, 1500)); return fn(); } };
@@ -145,4 +146,20 @@ test('playback: prefetch hands off to the player and cancels when abandoned', as
   assert.equal(enc.encrypted, true);
   assert.ok(phases.has('decrypt'), Array.from(phases).join());
   release(s.episodes[9].vid);
+});
+
+// A wrong request only looks like an episode without comments, so check popular series.
+test('hongguo danmaku', async () => {
+  const list = await retry(async () => okList(await browseList({ source: 'hongguo', category: 'hot-drama' })));
+  const s = await retry(() => fetchSeries(list.results[0].series_id));
+  const ask = start => retry(async () => {
+    const r = await fetchDanmaku(s.series_id, s.episodes[0].vid, start);
+    assert.ok(r.items.length > 0, 'a popular first episode has danmaku');
+    return r;
+  });
+  const first = await ask(0);
+  assert.ok(first.items.every(x => x.text && x.time >= 0));
+  assert.ok(first.nextMs > 0);
+  const next = await ask(first.nextMs);
+  assert.ok(next.items.some(x => !first.items.some(y => y.id === x.id)), 'the next window brings new ones');
 });

@@ -13,8 +13,8 @@ import zlib from 'node:zlib';
 
 const KEY = '0123456789abcdef0123456789abcdef';
 const KID = '00112233445566778899aabbccddeeff';
-// Playback lookups, not the detail (episode list) request on the same host.
-export const APP_PLAYBACK = /^https:\/\/(?:api5-normal[^/]*\.fqnovel\.com|reading\.snssdk\.com)\/(?!novel\/player\/video_detail\/)/;
+// Playback lookups, not the detail (episode list) requests on the same host.
+export const APP_PLAYBACK = /^https:\/\/(?:api5-normal[^/]*\.fqnovel\.com|reading\.snssdk\.com)\/(?!novel\/player\/(?:multi_)?video_detail\/)/;
 export const APP_MEDIA = /qznovelvod\.com\/e2e-app\/(h264|hevc)-(\d+)\/(main|backup)\.mp4/;
 
 // Inverse of deriveContentKey in src/sources/app-source.js.
