@@ -328,6 +328,11 @@ const OLDER = 'POST /novel/player/multi_video_model/v1/';
 const twice = list => list.reduce((all, item) => all.concat([item, item]), []);
 const ROUND = twice([PRELOAD, TAB, PLAYER, PLAYER, MODEL, MODEL, OLDER]);
 const ROUND_HOSTS = twice(['reading', 'b', 'b', 'a', 'a', 'c', 'b']);
+// Desktop player 1.2.37: a lookup that may try new devices asks video_tab once with each of four.
+const FRESH_ROUND = ROUND.slice(0, 4).concat([TAB, TAB, TAB, TAB], ROUND.slice(4));
+const FRESH_HOSTS = ROUND_HOSTS.slice(0, 4).concat(['b', 'b', 'b', 'b'], ROUND_HOSTS.slice(4));
+const device = n => '420000000000000000' + n;
+const FRESH_DEVICES = new Array(4).fill(device(1)).concat([device(2), device(3), device(4)], new Array(11).fill(device(5)));
 function renewingTransport({ emptyFor = () => false, failRegistration = () => false, registrationReply } = {}) {
   const log = { registrations: 0, devices: [], paths: [], hosts: [] };
   setTransport(async (url, options) => {
@@ -358,71 +363,70 @@ function renewingTransport({ emptyFor = () => false, failRegistration = () => fa
   return log;
 }
 
-test('an empty answer is asked once more, then on the next endpoint, all with the same device', async () => {
+test('an empty answer is asked once more, then with new devices on video_tab, then on the next endpoint', async () => {
   setPlaybackPacing(0);
   // Everything before the older POST answers empty.
   const log = renewingTransport({ emptyFor: () => log.paths[log.paths.length - 1] !== OLDER });
   const info = await getPlayInfo('9000000000000000020', '', { force: true });
   assert.equal(info.url, MEDIA.main720);
-  assert.equal(log.registrations, 1);
-  assert.equal(new Set(log.devices).size, 1);
-  assert.deepEqual(log.paths, ROUND.slice(0, 13));
-  assert.deepEqual(log.hosts, ROUND_HOSTS.slice(0, 13));
+  assert.equal(log.registrations, 5);
+  assert.deepEqual(log.devices, FRESH_DEVICES.slice(0, 17));
+  assert.deepEqual(log.paths, FRESH_ROUND.slice(0, 17));
+  assert.deepEqual(log.hosts, FRESH_HOSTS.slice(0, 17));
   // An endpoint that answers on its second try ends the lookup there.
   setPlaybackPacing(0);
   const second = renewingTransport({ emptyFor: () => second.paths.length < 4 });
   assert.equal((await fetchAppPlayUrl('9000000000000000021')).url, MEDIA.main720);
   assert.deepEqual(second.paths, [PRELOAD, PRELOAD, TAB, TAB]);
+  assert.equal(second.registrations, 1);
   setPlaybackPacing(0);
 });
 
 // Upstream 8.3: a lookup every endpoint answered empty ends after one round, so the website's
-// public stream is not kept waiting behind a second one. The device is replaced for the
-// lookup after two such lookups, at most every 30 s.
-test('a lookup answered empty everywhere ends after one round; two of them replace the device, at most every 30 s', async () => {
+// public stream is not kept waiting behind a second one. New devices are tried at most every
+// 30 s, so a passing block on the App's side does not turn into a burst of registrations.
+test('a lookup answered empty everywhere ends after one round and tries new devices at most every 30 s', async () => {
   setPlaybackPacing(0);
   const now = Date.now;
   const log = renewingTransport({ emptyFor: () => true });
   try {
     await assert.rejects(getPlayInfo('9000000000000000022', '', { force: true }), /均未提供播放地址/);
-    assert.deepEqual(log.paths, ROUND);
-    assert.equal(log.registrations, 1);
-    // The second empty lookup still uses that device; the one after it registers a new one.
-    await assert.rejects(fetchAppPlayUrl('9000000000000000023'), error => error.empty === true);
-    assert.equal(log.registrations, 1);
-    await assert.rejects(fetchAppPlayUrl('9000000000000000024'), error => error.empty === true);
-    assert.equal(log.registrations, 2);
-    assert.deepEqual(log.devices, new Array(28).fill('4200000000000000001').concat(new Array(14).fill('4200000000000000002')));
-    // Within 30 s of that the device is kept, however many lookups come back empty.
-    await assert.rejects(fetchAppPlayUrl('9000000000000000028'), error => error.empty === true);
-    await assert.rejects(fetchAppPlayUrl('9000000000000000029'), error => error.empty === true);
-    assert.equal(log.registrations, 2);
-    assert.equal(log.paths.length, 70);
-    // After 30 s the next lookup gets a new device again.
+    assert.deepEqual(log.paths, FRESH_ROUND);
+    assert.deepEqual(log.devices, FRESH_DEVICES);
+    assert.equal(log.registrations, 5);
+    // Within 30 s of that the last device is kept, however many lookups come back empty.
+    for (const vid of ['9000000000000000023', '9000000000000000024', '9000000000000000028']) {
+      await assert.rejects(fetchAppPlayUrl(vid), error => error.empty === true);
+    }
+    assert.equal(log.registrations, 5);
+    assert.deepEqual(log.paths.slice(18), ROUND.concat(ROUND, ROUND));
+    assert.deepEqual(Array.from(new Set(log.devices.slice(18))), [device(5)]);
+    // After 30 s a lookup may try four new ones again.
     const later = now() + 31000;
     Date.now = () => later;
     await assert.rejects(fetchAppPlayUrl('9000000000000000025'), error => error.empty === true);
+    assert.equal(log.registrations, 9);
+    assert.deepEqual(log.paths.slice(60), FRESH_ROUND);
     await assert.rejects(fetchAppPlayUrl('9000000000000000030'), error => error.empty === true);
-    assert.equal(log.registrations, 3);
-    assert.equal(log.devices[log.devices.length - 1], '4200000000000000003');
+    assert.equal(log.registrations, 9);
   } finally {
     Date.now = now;
     setPlaybackPacing(0);
   }
 });
 
-test('the new device answers after the first one got empty answers twice', async () => {
-  setPlaybackPacing(0);
-  const log = renewingTransport({ emptyFor: device => device === '4200000000000000001' });
-  await assert.rejects(fetchAppPlayUrl('9000000000000000026'), error => error.empty === true);
-  await assert.rejects(fetchAppPlayUrl('9000000000000000031'), error => error.empty === true);
-  assert.equal(log.registrations, 1);
-  assert.equal((await fetchAppPlayUrl('9000000000000000026')).url, MEDIA.main720);
-  assert.equal(log.registrations, 2);
-  assert.deepEqual(log.paths, ROUND.concat(ROUND, [PRELOAD]));
-  // The next lookup keeps the device that worked.
-  assert.equal((await fetchAppPlayUrl('9000000000000000027')).url, MEDIA.main720);
-  assert.equal(log.registrations, 2);
+test('a device that only gets empty answers is replaced within the lookup, and the one that worked is kept', async () => {
+  for (const bad of [1, 4]) {
+    setPlaybackPacing(0);
+    const log = renewingTransport({ emptyFor: id => id <= device(bad) });
+    assert.equal((await fetchAppPlayUrl('9000000000000000026')).url, MEDIA.main720);
+    assert.equal(log.registrations, bad + 1);
+    assert.deepEqual(log.paths, FRESH_ROUND.slice(0, 4 + bad));
+    assert.equal((await fetchAppPlayUrl('9000000000000000027')).url, MEDIA.main720);
+    assert.equal(log.registrations, bad + 1);
+    assert.deepEqual(log.paths.slice(4 + bad), [TAB]);
+    assert.equal(log.devices[log.devices.length - 1], device(bad + 1));
+  }
   setPlaybackPacing(0);
 });
 
@@ -432,9 +436,7 @@ test('a refused registration of the new device stops the lookup and the ones que
   for (const refusal of refusals) {
     setPlaybackPacing(0);
     const log = renewingTransport({ emptyFor: () => true, registrationReply: n => (n === 2 ? refusal : null) });
-    // Two empty lookups make the next one register a new device, which is refused.
-    await assert.rejects(fetchAppPlayUrl('9000000000000000042'), error => error.empty === true);
-    await assert.rejects(fetchAppPlayUrl('9000000000000000043'), error => error.empty === true);
+    // Empty video_tab answers make the lookup register a new device, which is refused.
     const first = fetchAppPlayUrl('9000000000000000040').then(value => ({ value }), error => ({ error }));
     const queued = fetchAppPlayUrl('9000000000000000041').then(value => ({ value }), error => ({ error }));
     const failed = (await first).error;
@@ -442,7 +444,7 @@ test('a refused registration of the new device stops the lookup and the ones que
     assert.match(failed.message, /设备注册被拒绝/);
     assert.equal((await queued).error, failed, 'the queued lookup fails with the same refusal');
     assert.equal(log.registrations, 2, 'nothing registers after the refusal');
-    assert.deepEqual(log.paths, ROUND.concat(ROUND), 'nothing is asked without a device');
+    assert.deepEqual(log.paths, ROUND.slice(0, 4), 'nothing is asked without a device');
   }
   setPlaybackPacing(0);
 });
@@ -729,10 +731,10 @@ test('the endpoint that answered is asked first from then on', async () => {
   // Only the player endpoint answers.
   const log = renewingTransport({ emptyFor: () => log.paths[log.paths.length - 1] !== PLAYER });
   assert.equal((await fetchAppPlayUrl('9000000000000000501')).url, MEDIA.main720);
-  assert.deepEqual(log.paths, [PRELOAD, PRELOAD, TAB, TAB, PLAYER]);
+  assert.deepEqual(log.paths, [PRELOAD, PRELOAD, TAB, TAB, TAB, TAB, TAB, TAB, PLAYER]);
   assert.equal((await fetchAppPlayUrl('9000000000000000502')).url, MEDIA.main720);
-  assert.deepEqual(log.paths.slice(5), [PLAYER]);
-  assert.equal(log.registrations, 1);
+  assert.deepEqual(log.paths.slice(9), [PLAYER]);
+  assert.equal(log.registrations, 5);
   // When it stops answering, the others are asked in their usual order after it.
   const later = renewingTransport({ emptyFor: () => later.paths[later.paths.length - 1] !== TAB });
   assert.equal((await fetchAppPlayUrl('9000000000000000503')).url, MEDIA.main720);

@@ -26,6 +26,9 @@
 // (capitalised, inside BaseResp too) while the batch multi_video_detail endpoint still
 // answers for the same device, so the list is asked there next, and the device is
 // replaced only when both turn it away.
+// Desktop player 1.2.37 (VideoTabFreshDevice): some newly registered devices only ever get
+// empty answers while others always get a model, so a lookup whose video_tab answers are
+// empty asks it again with a new device. The episode list does the same.
 // SDK protocol constants below are not user credentials.
 import { request } from '../lib/http.js';
 import { getPlaybackDevice, resetPlaybackDevice } from './playback-device.js';
@@ -318,6 +321,13 @@ let readyAt = 0;
 let lastRefusal = null;
 let emptyLookups = 0;
 let deviceResetAt = 0;
+// Desktop player 1.2.37: how many new devices one lookup may try on video_tab, and when a
+// lookup / an episode list last did. Each does so at most every DEVICE_RESET_GAP_MS, apart
+// from each other: a device that lists episodes may still get no playback answers.
+// Live on 2026-12-24, 14 of 24 new devices got only empty answers, each of them every time.
+const FRESH_DEVICES = 4;
+let freshPlaybackAt = 0;
+let freshListAt = 0;
 // Upstream 8.2: the endpoint that last gave a usable model is asked first.
 let preferredRoute = '';
 // Desktop player 1.2.36: the detail endpoint that last gave a list is asked first.
@@ -330,6 +340,8 @@ export function setPlaybackPacing(ms) {
   lastRefusal = null;
   emptyLookups = 0;
   deviceResetAt = 0;
+  freshPlaybackAt = 0;
+  freshListAt = 0;
   preferredRoute = '';
   preferredDetailRoute = '';
   resetPlaybackDevice();
@@ -380,7 +392,8 @@ const DETAIL_ROUTES = [
  * Upstream 8.5: every episode of a series from the App's detail endpoints, with the shared
  * anonymous device. Rejects unless an answer is this series and lists all of its episodes.
  * An empty, refused or unusable answer moves on to the next endpoint; when the App turned the
- * device away (110001), it is replaced once and both endpoints are asked again.
+ * device away (110001) or both answers were empty, it is replaced once and both endpoints
+ * are asked again (after empty answers at most every 30 s).
  */
 export async function fetchAppEpisodeList(seriesId, options = {}) {
   const sid = String(seriesId || '');
@@ -390,6 +403,7 @@ export async function fetchAppEpisodeList(seriesId, options = {}) {
   let lastError = null;
   for (let round = 0; round < 2; round++) {
     let turnedAway = false;
+    let empties = 0;
     for (const route of routes) {
       let response;
       try {
@@ -399,6 +413,7 @@ export async function fetchAppEpisodeList(seriesId, options = {}) {
       } catch (error) {
         // No answer at all, or HTTP 403/429: the other endpoint would fare no better.
         if (error && (error.network || error.rejected)) throw error;
+        if (error && error.empty) empties++;
         // An empty answer says less than an earlier refusal or bad list: keep that one.
         if (!lastError || !(error && error.empty)) lastError = error;
         continue;
@@ -417,7 +432,9 @@ export async function fetchAppEpisodeList(seriesId, options = {}) {
         lastError = error;
       }
     }
-    if (!turnedAway || round) break;
+    const allEmpty = empties === routes.length && Date.now() - freshListAt >= DEVICE_RESET_GAP_MS;
+    if (round || (!turnedAway && !allEmpty)) break;
+    if (allEmpty) freshListAt = Date.now();
     replaceDevice();
   }
   throw lastError || new Error('App 详情接口未返回分集');
@@ -523,10 +540,13 @@ async function fetchAppPlayUrlFresh(vid, options) {
   // (fetchAppPlayUrl decides when it is replaced). Registration has its own 8 s budget,
   // outside the 12 s below.
   let identity;
-  try { identity = await getPlaybackDevice(requestJson); } catch (error) {
-    if (error && typeof error === 'object') error.registration = true;
-    throw error;
-  }
+  const useDevice = async () => {
+    try { identity = await getPlaybackDevice(requestJson); } catch (error) {
+      if (error && typeof error === 'object') error.registration = true;
+      throw error;
+    }
+  };
+  await useDevice();
   const deadline = Date.now() + 12000;
   // Upstream 8.2: the preload endpoint first; 8.1: then video_tab, the player endpoint on
   // both hosts, the single-episode model endpoint on two more, and the older Argus/Ladon
@@ -547,9 +567,17 @@ async function fetchAppPlayUrlFresh(vid, options) {
   let answeredBy = '';
   const usable = result => { preferredRoute = answeredBy; return result; };
   for (let r = 0; r < routes.length && !response; r++) {
-    for (let attempt = 0; attempt < 2; attempt++) {
+    // Desktop player 1.2.37: after two empty video_tab answers, ask it once with each new
+    // device. The endpoints after it go on with the last one.
+    const fresh = routes[r].id === 'video_tab' && Date.now() - freshPlaybackAt >= DEVICE_RESET_GAP_MS ? FRESH_DEVICES : 0;
+    for (let attempt = 0; attempt < 2 + fresh; attempt++) {
       // Out of time after empty answers: that, not the TV's network, is what went wrong.
       if (emptyError && deadline - Date.now() < 1000) throw emptyError;
+      if (attempt >= 2) {
+        freshPlaybackAt = Date.now();
+        replaceDevice();
+        await useDevice();
+      }
       // Each attempt is signed anew: the signature covers the time it is sent at.
       const signed = routes[r].create();
       try {

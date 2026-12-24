@@ -166,10 +166,23 @@ test('a device both endpoints turn away is replaced once', async () => {
   log = fake({ detail: () => TURNED_AWAY, multi: () => TURNED_AWAY });
   await assert.rejects(fetchAppEpisodeList(SID), /拒绝请求（110001）/);
   assert.deepEqual(log, ['register', 'detail', 'multi', 'register', 'detail', 'multi']);
-  // Without 110001 the device is kept.
+  // Another refusal keeps the device.
+  log = fake({ detail: () => appDetail({ code: 5 }), multi: () => '' });
+  await assert.rejects(fetchAppEpisodeList(SID), /拒绝请求（5）/);
+  assert.deepEqual(log, ['register', 'detail', 'multi']);
+});
+
+test('a device both endpoints answer empty is replaced once, at most every 30 s', async () => {
+  let asked = 0;
+  let log = fake({ detail: () => (++asked === 1 ? '' : appDetail()) });
+  assert.equal((await fetchAppEpisodeList(SID)).total, 5);
+  assert.deepEqual(log, ['register', 'detail', 'multi', 'register', 'detail']);
   log = fake({ detail: () => '', multi: () => '' });
   await assert.rejects(fetchAppEpisodeList(SID), /空响应/);
-  assert.deepEqual(log, ['register', 'detail', 'multi']);
+  assert.deepEqual(log, ['register', 'detail', 'multi', 'register', 'detail', 'multi']);
+  log.length = 0;
+  await assert.rejects(fetchAppEpisodeList(SID), /空响应/);
+  assert.deepEqual(log, ['detail', 'multi']);
 });
 
 test('a page of public tokens is read as an incomplete list', () => {
