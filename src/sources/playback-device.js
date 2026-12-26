@@ -13,7 +13,9 @@
 import { md5, sha512, aes128CbcEncrypt } from '../lib/crypto.js';
 import { utf8, toHex, fromHex, concat, gzipStored } from '../lib/bytes.js';
 
-const REGISTER_URL = 'https://log5-applog-lf.fqnovel.com/service/2/device_register/?tt_data=a&cronet_version=8d40f833_2026-03-03&ttnet_version=4.2.243.31-douyin&use_store_region_cookie=1';
+// Desktop player 1.2.40: the other hosts are for networks whose ad blocking blocks the first.
+const REGISTER_HOSTS = ['log5-applog-lf.fqnovel.com', 'log5-applog.fqnovel.com', 'log.snssdk.com'];
+const REGISTER_PATH = '/service/2/device_register/?tt_data=a&cronet_version=8d40f833_2026-03-03&ttnet_version=4.2.243.31-douyin&use_store_region_cookie=1';
 const KDF_SALT = fromHex('4dd4c2e6b83162090e52b3c7a6733ba41cb2462b829ab58a196b39db57177524f49baf7f08e8d68d26a72e37c1a95a2f1f05a51892aef2949732b62a38aadd58');
 const RETRY_AFTER_MS = 30000;
 let failure = null;
@@ -79,7 +81,7 @@ export async function registerPlaybackDevice(requestJson) {
   // refusing outright; anything else may pass.
   let registrationFailure = 'INVALID_RESPONSE';
   try {
-    response = await requestJson(REGISTER_URL, {
+    const options = {
       method: 'POST',
       headers: {
         Accept: 'application/json', 'Content-Type': 'application/octet-stream;tt-data=a',
@@ -89,7 +91,15 @@ export async function registerPlaybackDevice(requestJson) {
         'x-ss-stub': toHex(md5(body)).toUpperCase(),
       },
       body,
-    }, now + 8000);
+    };
+    for (let i = 0; !response && i < REGISTER_HOSTS.length; i++) {
+      try {
+        response = await requestJson('https://' + REGISTER_HOSTS[i] + REGISTER_PATH, options, now + 8000);
+      } catch (error) {
+        // Only a host that could not be reached is replaced; one that answered has decided.
+        if (!error || !error.network || error.timedOut || i + 1 === REGISTER_HOSTS.length) throw error;
+      }
+    }
   } catch (error) {
     // Keep the "check your network" hint when the TV got no response at all.
     if (error && error.network) throw error;

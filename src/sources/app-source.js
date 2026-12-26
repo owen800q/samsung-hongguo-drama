@@ -29,6 +29,9 @@
 // Desktop player 1.2.37 (VideoTabFreshDevice): some newly registered devices only ever get
 // empty answers while others always get a model, so a lookup whose video_tab answers are
 // empty asks it again with a new device. The episode list does the same.
+// Desktop player 1.2.40 switches signatures here. Seen on 2026-12-26: the detail endpoints answer v5 signatures with an
+// empty body on every device tried, the older Argus/Ladon ones with the list, so those are
+// sent first and v5 only when they get nothing but empty answers.
 // SDK protocol constants below are not user credentials.
 import { request } from '../lib/http.js';
 import { getPlaybackDevice, resetPlaybackDevice } from './playback-device.js';
@@ -111,6 +114,10 @@ export function playbackRequest(payload, identity, videoId, alternate) {
       headers: Object.assign({}, signed.headers, { Accept: 'application/json', 'Content-Type': 'application/json; charset=utf-8', 'Content-Encoding': 'gzip' }),
     };
   }
+  return legacyRequest(identity, VIDEO_API, body);
+}
+// A gzip POST signed with the older Argus/Ladon headers (upstream 6.9).
+function legacyRequest(identity, base, body) {
   const ticket = Date.now();
   const khronos = Math.floor(ticket / 1000);
   const device = Object.assign({}, PLAYBACK_DEVICE, identity);
@@ -124,7 +131,7 @@ export function playbackRequest(payload, identity, videoId, alternate) {
     'x-tt-dt': '', 'x-tt-store-region': 'cn', 'x-tt-store-region-src': 'did',
     'Content-Type': 'application/json; charset=UTF-8', 'Content-Encoding': 'gzip', 'x-ss-stub': signature['x-ss-stub'],
   };
-  return { url: VIDEO_API + '?' + query, body, headers, method: 'POST' };
+  return { url: base + '?' + query, body, headers, method: 'POST' };
 }
 // Upstream 8.0: one episode's model from the single-episode endpoint at `base`, signed and
 // sent like the player endpoint.
@@ -167,9 +174,10 @@ export function preloadRequest(identity, videoId) {
     headers: Object.assign({}, signed.headers, { Accept: 'application/json', 'Content-Type': 'application/json; charset=utf-8', 'Content-Encoding': 'gzip' }),
   };
 }
-// Upstream 8.5: the App's detail request for one series, signed and sent like the preload request.
-export function videoDetailRequest(identity, seriesId) {
-  return detailRequest(identity, VIDEO_DETAIL_API, {
+// Upstream 8.5: the App's detail request for one series. Argus/Ladon headers, or with `v5`
+// signed and sent like the preload request.
+export function videoDetailRequest(identity, seriesId, v5) {
+  return detailRequest(identity, VIDEO_DETAIL_API, v5, {
     series_id: String(seriesId),
     biz_param: { caller_scene: 'single_col', detail_page_version: 0, from_video_id: '',
       need_all_video_definition: false, need_mp4_align: false, source: 4, video_id_type: 1 },
@@ -177,16 +185,17 @@ export function videoDetailRequest(identity, seriesId) {
 }
 // Desktop player 1.2.36: the batch detail request, with the body that app sends for one
 // series. It answers `data[series_id].video_data`, the same shape as video_detail.
-export function multiVideoDetailRequest(identity, seriesId) {
-  return detailRequest(identity, MULTI_VIDEO_DETAIL_API, {
+export function multiVideoDetailRequest(identity, seriesId, v5) {
+  return detailRequest(identity, MULTI_VIDEO_DETAIL_API, v5, {
     biz_param: { detail_page_version: 0, disable_digg_stat: false, disable_video_relate_book: false,
       need_all_video_definition: false, need_mp4_align: false, source: 7, use_os_player: false, use_server_dns: false },
     dr_scene: 'preload',
     series_id: String(seriesId),
   });
 }
-function detailRequest(identity, base, payload) {
+function detailRequest(identity, base, v5, payload) {
   const body = gzipStored(utf8(JSON.stringify(payload)));
+  if (!v5) return legacyRequest(identity, base, body);
   const signed = signPlaybackV5({
     base,
     values: Object.assign({}, PRELOAD_PROFILE, { iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id }),
@@ -332,6 +341,8 @@ let freshListAt = 0;
 let preferredRoute = '';
 // Desktop player 1.2.36: the detail endpoint that last gave a list is asked first.
 let preferredDetailRoute = '';
+// Desktop player 1.2.40: whether the detail endpoints last answered v5 rather than Argus/Ladon.
+let detailV5 = false;
 
 /** Tests only: the pause between lookups, in ms. Also forgets the last refusal and the device. */
 export function setPlaybackPacing(ms) {
@@ -344,6 +355,7 @@ export function setPlaybackPacing(ms) {
   freshListAt = 0;
   preferredRoute = '';
   preferredDetailRoute = '';
+  detailV5 = false;
   resetPlaybackDevice();
 }
 
@@ -393,7 +405,8 @@ const DETAIL_ROUTES = [
  * anonymous device. Rejects unless an answer is this series and lists all of its episodes.
  * An empty, refused or unusable answer moves on to the next endpoint; when the App turned the
  * device away (110001) or both answers were empty, it is replaced once and both endpoints
- * are asked again (after empty answers at most every 30 s).
+ * are asked again (after empty answers at most every 30 s). Answers that are still empty are
+ * asked for once more with the other signature, which is kept if it gets the list.
  */
 export async function fetchAppEpisodeList(seriesId, options = {}) {
   const sid = String(seriesId || '');
@@ -401,14 +414,16 @@ export async function fetchAppEpisodeList(seriesId, options = {}) {
   const deadline = Date.now() + (options.timeout || 12000);
   const routes = DETAIL_ROUTES.filter(r => r.name === preferredDetailRoute).concat(DETAIL_ROUTES.filter(r => r.name !== preferredDetailRoute));
   let lastError = null;
-  for (let round = 0; round < 2; round++) {
+  let v5 = detailV5;
+  let replaced = false;
+  for (;;) {
     let turnedAway = false;
     let empties = 0;
     for (const route of routes) {
       let response;
       try {
         const identity = await getPlaybackDevice(requestJson);
-        const req = route.build(identity, sid);
+        const req = route.build(identity, sid, v5);
         response = await requestJson(req.url, { method: 'POST', headers: req.headers, body: req.body }, deadline, ['series_id', 'vid']);
       } catch (error) {
         // No answer at all, or HTTP 403/429: the other endpoint would fare no better.
@@ -427,15 +442,20 @@ export async function fetchAppEpisodeList(seriesId, options = {}) {
       try {
         const list = appEpisodeList(sid, route.pick(response.data, sid));
         preferredDetailRoute = route.name;
+        detailV5 = v5;
         return list;
       } catch (error) {
         lastError = error;
       }
     }
-    const allEmpty = empties === routes.length && Date.now() - freshListAt >= DEVICE_RESET_GAP_MS;
-    if (round || (!turnedAway && !allEmpty)) break;
-    if (allEmpty) freshListAt = Date.now();
-    replaceDevice();
+    const allEmpty = empties === routes.length;
+    if (v5 === detailV5 && !replaced && (turnedAway || (allEmpty && Date.now() - freshListAt >= DEVICE_RESET_GAP_MS))) {
+      if (allEmpty) freshListAt = Date.now();
+      replaceDevice();
+      replaced = true;
+    } else if (allEmpty && v5 === detailV5) {
+      v5 = !v5;
+    } else break;
   }
   throw lastError || new Error('App 详情接口未返回分集');
 }

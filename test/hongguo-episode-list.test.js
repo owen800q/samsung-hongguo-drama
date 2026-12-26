@@ -59,7 +59,7 @@ test.after(() => { setTransport(null); setPlaybackPacing(); });
 
 test('the detail request is a signed gzip POST for that series', () => {
   const identity = { device_id: REGISTERED.device_id_str, iid: REGISTERED.install_id_str, cdid: '00000000-0000-4000-8000-000000000000' };
-  const signed = videoDetailRequest(identity, SID);
+  const signed = videoDetailRequest(identity, SID, true);
   const url = new URL(signed.url);
   assert.equal(signed.method, 'POST');
   assert.equal(url.origin + url.pathname, 'https://api5-normal-sinfonlineb.fqnovel.com/novel/player/video_detail/v1/');
@@ -72,6 +72,29 @@ test('the detail request is a signed gzip POST for that series', () => {
   });
   assert.deepEqual(Object.keys(signed.headers).sort(), ['Accept', 'Content-Encoding', 'Content-Type', 'x-helios', 'x-khronos', 'x-medusa', 'x-ss-stub']);
   assert.equal(signed.headers['x-ss-stub'].toLowerCase(), createHash('md5').update(signed.body).digest('hex'));
+});
+
+test('the detail requests carry Argus/Ladon headers unless v5 is asked for', () => {
+  const identity = { device_id: REGISTERED.device_id_str, iid: REGISTERED.install_id_str, cdid: '00000000-0000-4000-8000-000000000000' };
+  for (const [build, path] of [[videoDetailRequest, 'video_detail'], [multiVideoDetailRequest, 'multi_video_detail']]) {
+    const signed = build(identity, SID);
+    const url = new URL(signed.url);
+    assert.equal(url.origin + url.pathname, 'https://api5-normal-sinfonlineb.fqnovel.com/novel/player/' + path + '/v1/');
+    assert.equal(url.searchParams.get('device_id'), identity.device_id);
+    assert.ok(signed.headers['x-argus'] && signed.headers['x-ladon'] && !signed.headers['x-medusa']);
+    assert.equal(signed.headers['x-ss-stub'].toLowerCase(), createHash('md5').update(signed.body).digest('hex'));
+    assert.equal(JSON.parse(zlib.gunzipSync(Buffer.from(signed.body)).toString()).series_id, SID);
+  }
+});
+
+test('empty answers on a new device too switch the signature, which is then kept', async () => {
+  const v5 = options => !!options.headers['x-medusa'];
+  const log = fake({ detail: (url, options) => (v5(options) ? appDetail() : ''), multi: () => '' });
+  assert.equal((await fetchAppEpisodeList(SID)).total, 5);
+  assert.deepEqual(log, ['register', 'detail', 'multi', 'register', 'detail', 'multi', 'detail']);
+  log.length = 0;
+  assert.equal((await fetchAppEpisodeList(SID)).total, 5);
+  assert.deepEqual(log, ['detail']);
 });
 
 test('64-bit ids survive JSON parsing', () => {
@@ -177,12 +200,13 @@ test('a device both endpoints answer empty is replaced once, at most every 30 s'
   let log = fake({ detail: () => (++asked === 1 ? '' : appDetail()) });
   assert.equal((await fetchAppEpisodeList(SID)).total, 5);
   assert.deepEqual(log, ['register', 'detail', 'multi', 'register', 'detail']);
+  // Still empty: the other signature is asked once, on the same device.
   log = fake({ detail: () => '', multi: () => '' });
   await assert.rejects(fetchAppEpisodeList(SID), /空响应/);
-  assert.deepEqual(log, ['register', 'detail', 'multi', 'register', 'detail', 'multi']);
+  assert.deepEqual(log, ['register', 'detail', 'multi', 'register', 'detail', 'multi', 'detail', 'multi']);
   log.length = 0;
   await assert.rejects(fetchAppEpisodeList(SID), /空响应/);
-  assert.deepEqual(log, ['detail', 'multi']);
+  assert.deepEqual(log, ['detail', 'multi', 'detail', 'multi']);
 });
 
 test('a page of public tokens is read as an incomplete list', () => {
