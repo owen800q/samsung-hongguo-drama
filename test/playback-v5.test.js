@@ -145,7 +145,7 @@ test('v5: the registered identity and profile are in the serialized Medusa messa
     assert.equal(text(env, 8), identity.channel); assert.equal(text(device, 22), identity.os_version);
     assert.equal(text(device, 30), identity.device_type); assert.equal(text(device, 32), identity.device_type);
     assert.equal(text(message, 6), '646637794'); assert.equal(sint(message, 2), 5);
-    assert.equal(sint(message, 9), 0x040a0300); assert.equal(sint(message, 21), 377);
+    assert.equal(sint(message, 9), 0x040a0300); assert.equal(sint(message, 21), 369);
     assert.equal(sint(message, 12), ts); assert.equal(sint(message, 17), ts);
     assert.equal(message.get(10).toString('hex'), '0000000000000000');
     assert.equal(message.get(13).toString('hex'), toHex(f13));
@@ -232,13 +232,13 @@ test('v5: a request without a body is signed over the empty-body digest', t => {
   assert.notEqual(signed.headers['x-medusa'], signPlaybackV5({ base: BASE, values: VALUES, body: BODY, now }).headers['x-medusa']);
 });
 
-// Upstream 8.2: the preload profile signs with another value in field 21 of the message.
-test('v5: field 21 of the message can be chosen and defaults to 377', t => {
+// 7.4.7.32's requests use field 21 = 369 (N3urda V5Constants); a caller may still override it.
+test('v5: field 21 of the message can be chosen and defaults to 369', t => {
   setV5Entropy(fixed(0x80), NOW);
   t.after(() => setV5Entropy());
   const query = sm3(utf8('a=b')), f13 = new Uint8Array(20).fill(7);
   assert.equal(sint(fields(medusaMessage(query, f13, NOW / 1000, VALUES, 312)), 21), 312);
-  assert.equal(sint(fields(medusaMessage(query, f13, NOW / 1000, VALUES)), 21), 377);
+  assert.equal(sint(fields(medusaMessage(query, f13, NOW / 1000, VALUES)), 21), 369);
   const valid = { base: BASE, values: VALUES, body: BODY, now: NOW };
   assert.notEqual(signPlaybackV5(Object.assign({}, valid, { field21: 312 })).headers['x-medusa'], signPlaybackV5(valid).headers['x-medusa']);
   assert.equal(signPlaybackV5(Object.assign({}, valid, { field21: 312 })).url, signPlaybackV5(valid).url);

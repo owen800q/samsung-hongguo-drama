@@ -154,8 +154,7 @@ export function playbackModelRequest(identity, videoId, base) {
   };
 }
 // Upstream 8.2: the current App's preload request for one episode: a v5-signed gzip POST like
-// the player endpoint, with its own profile, device_level 2 and a different field 21 in the
-// signed message.
+// the player endpoint, with its own profile and device_level 2.
 export function preloadRequest(identity, videoId) {
   const body = gzipStored(utf8(JSON.stringify({
     biz_param: { detail_page_version: 0, device_level: 2, disable_digg_stat: false,
@@ -167,7 +166,7 @@ export function preloadRequest(identity, videoId) {
   const signed = signPlaybackV5({
     base: PRELOAD_API,
     values: Object.assign({}, PRELOAD_PROFILE, { iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id }),
-    body, now: Date.now(), field21: 312,
+    body, now: Date.now(),
   });
   return {
     url: signed.url, body, method: 'POST',
@@ -199,7 +198,7 @@ function detailRequest(identity, base, v5, payload) {
   const signed = signPlaybackV5({
     base,
     values: Object.assign({}, PRELOAD_PROFILE, { iid: identity.iid, cdid: identity.cdid, device_id: identity.device_id }),
-    body, now: Date.now(), field21: 312,
+    body, now: Date.now(),
   });
   return {
     url: signed.url, body, method: 'POST',
