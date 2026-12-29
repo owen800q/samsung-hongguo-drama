@@ -228,7 +228,7 @@ function xmxor(data, key) {
 }
 
 /** The protobuf message x-medusa carries, before the envelope transform. */
-export function medusaMessage(query, f13, ts, who, field21 = 377) {
+export function medusaMessage(query, f13, ts, who, field21 = 369) {
   processIdentity();
   const flags = new Uint8Array(8);
   const device = proto([[1, 1, 'sint'], [2, 2, 'sint'], [3, '8662'], [4, who.device_id],
@@ -296,9 +296,10 @@ function encode(value) {
  * version_name, channel, os_version and device_type; `body` is the gzip body exactly as it
  * will be sent, or `null` for a GET. `_rticket` is the first of `now` .. `now + 1023` whose request falls on the
  * branch v5 signs, so the returned URL has to be sent unchanged. `field21` is a number the
- * signed message carries: 377 for the player profile, 312 for the preload one (upstream 8.2).
+ * signed message carries. The real app's requests use 369 at 7.4.7.32 (N3urda V5Constants,
+ * zigzag raw 738); the older 377/312 values are now rejected with HTTP 200 and an empty body.
  */
-export function signPlaybackV5({ base, values, body, now = Date.now(), field21 = 377 }) {
+export function signPlaybackV5({ base, values, body, now = Date.now(), field21 = 369 }) {
   if (typeof field21 !== 'number' || field21 % 1 !== 0 || field21 < 0 || field21 > 0xffff) throw new RangeError('V5 field21 must be an unsigned 16-bit integer');
   const who = {};
   Object.keys(values).forEach(key => {
