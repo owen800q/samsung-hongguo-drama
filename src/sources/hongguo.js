@@ -338,10 +338,11 @@ async function fetchPlayInfoFresh(vid, sid, skipWeb) {
   const rejected = { appRejected: !!(appError && appError.rejected) };
   if (!inWebRange) {
     const range = accessible > 0 ? '仅提供前 ' + accessible + ' 集' : '暂未提供可播放分集';
-    throw Object.assign(new Error('红果官网当前' + range + '，第 ' + (index + 1) + ' 集暂时无法获取播放地址，请稍后重试。'), rejected);
+    // `notOffered`: the player offers to look for the series on the other sources.
+    throw Object.assign(new Error('红果官网当前' + range + '，第 ' + (index + 1) + ' 集没有可用的播放地址。可以查找其他来源，或在红果官方 App 观看。'), rejected, { notOffered: true });
   }
   // Upstream 8.1: the site said outright that this episode is not public.
-  if (publicLimited) throw Object.assign(new Error('官网公开片源不提供本集，备用接口也未返回播放地址。请稍后重试；若该集只对官方 App 开放，请在官方 App 观看。'), rejected);
+  if (publicLimited) throw Object.assign(new Error('官网公开片源不提供本集，备用接口也未返回播放地址。请稍后重试；若该集只对官方 App 开放，请在官方 App 观看。'), rejected, { notOffered: true });
   throw Object.assign(new Error('红果官网与备用接口均未提供播放地址，请稍后重试'), rejected);
 }
 
