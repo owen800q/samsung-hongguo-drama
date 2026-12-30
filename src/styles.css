@@ -303,8 +303,8 @@ h1, h2, p { margin: 0; }
 .player-error { z-index: 6; width: 1100px; background: rgba(29, 27, 25, 0.96); padding: 60px; border-radius: 26px; }
 .player-error-title { font-size: 40px; font-weight: 700; }
 .player-error-text { margin-top: 16px; color: var(--text-2); }
-.player-error-actions { display: flex; margin-top: 40px; }
-.player-error-actions .btn { margin: 0 12px; }
+.player-error-actions { display: flex; flex-wrap: wrap; justify-content: center; margin-top: 28px; }
+.player-error-actions .btn { margin: 12px 12px 0; }
 .player-seek-badge { position: absolute; top: 60px; left: 50%; transform: translateX(-50%); background: rgba(0, 0, 0, 0.7); padding: 14px 32px; border-radius: 14px; font-size: 34px; font-weight: 600; }
 .player-seek-line { margin-top: 12px; width: 520px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.25); }
 .player-seek-line i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }

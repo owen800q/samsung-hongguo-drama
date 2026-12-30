@@ -4,7 +4,7 @@ import * as catalog from './catalog.js';
 import * as hongguo from './hongguo.js';
 import * as xifan from './xifan.js';
 import * as hema from './hema.js';
-import { findSequels, hasTitleMatch, rankResults, relaxedQueries, seasonTitle, supplementQueries } from './seasons.js';
+import { findSequels, hasTitleMatch, rankResults, relaxedQueries, searchText, seasonTitle, supplementQueries } from './seasons.js';
 import { getSettings } from '../lib/storage.js';
 
 export const SOURCES = [
@@ -188,6 +188,39 @@ export async function findNextSeasons(series, local = []) {
     return { success: known.length > 0, results: known, partial: true,
       error: '联网查找未完成：' + (error.message || '来源搜索失败') + (known.length ? '；已保留本机记录中的候选。' : '；可稍后重试。') };
   }
+}
+
+/**
+ * The same series on the other enabled sources, for a 红果 episode that has no address.
+ * Only an equal title (width, case, spaces and punctuation aside) with the same number of
+ * episodes, numbered 1..n, counts; a season or a re-cut version does not. Equal titles can
+ * still be different series, so the viewer chooses and nothing is played automatically.
+ * `results`: { series, source, index, locked } for episode number `vidIndex`; `errors` names
+ * the sources that did not answer, so "not found" is not claimed for them.
+ */
+export async function findElsewhere(series, vidIndex) {
+  const title = searchText(series && series.series_title);
+  const total = series && series.episodes ? series.episodes.length : 0;
+  if (!title || !total || sourceOf(series.series_id) !== 'hongguo') return { results: [], errors: [], asked: [] };
+  const deadline = Date.now() + SEARCH_BUDGET;
+  const results = [];
+  const errors = [];
+  const asked = enabledSources().map(s => s.id).filter(id => id !== 'hongguo');
+  await Promise.all(asked.map(async id => {
+    const res = await ADAPTERS[id].search(series.series_title, 1, { deadline });
+    if (!res.success) { errors.push({ source: id, error: res.error || '搜索失败' }); return; }
+    const same = (res.results || []).filter(r => searchText(r.series_title) === title && (!r.episode_count || r.episode_count === total)).slice(0, 3);
+    for (const candidate of same) {
+      let found;
+      try { found = await fetchSeries(candidate.series_id); } catch (error) { errors.push({ source: id, error: error.message }); continue; }
+      const numbered = found.episodes.length === total && found.episodes.every((e, i) => e.vid_index === i + 1);
+      const episode = found.episodes[vidIndex - 1];
+      if (!numbered || !episode || searchText(found.series_title) !== title) continue;
+      results.push({ series: found, source: id, index: vidIndex - 1, locked: episode.locked });
+    }
+  }));
+  results.sort((a, b) => a.locked - b.locked || asked.indexOf(a.source) - asked.indexOf(b.source));
+  return { results, errors, asked };
 }
 
 export async function fetchSeries(seriesId, options = {}) {

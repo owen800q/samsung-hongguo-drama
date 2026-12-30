@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { useRouter, useKeys } from '../router.js';
 import { resolvePlayback, prefetch, release } from '../media/playback.js';
-import { markWebMediaFailure } from '../sources/index.js';
+import { findElsewhere, markWebMediaFailure } from '../sources/index.js';
 import { CancelToken } from '../lib/http.js';
 import { getHistoryEntry, getSettings, recordProgress, saveSettings } from '../lib/storage.js';
-import { errorMessage, formatClock, formatPicture, formatTime } from '../lib/format.js';
+import { SOURCE_LABEL, errorMessage, formatClock, formatPicture, formatTime } from '../lib/format.js';
 import { setScreenSaver } from '../platform/tv.js';
 import { Icon } from '../components/Icon.jsx';
 import { Danmaku } from '../components/Danmaku.jsx';
@@ -40,6 +40,9 @@ export function Player({ series, index: startIndex, fromStart }) {
   const [status, setStatus] = useState('loading'); // loading | playing | paused | ended | error
   const [progress, setProgress] = useState(null);
   const [error, setError] = useState('');
+  // The same series on another source: null = not offered, else { loading, results, note }.
+  const [elsewhere, setElsewhere] = useState(null);
+  const elsewhereRequest = useRef(0);
   const [time, setTime] = useState({ current: 0, duration: 0, buffered: 0 });
   const [osd, setOsd] = useState(true);
   const [panel, setPanel] = useState(null); // 'episodes' | 'speed' | null
@@ -115,6 +118,8 @@ export function Player({ series, index: startIndex, fromStart }) {
     let handle = null;
     setStatus('loading');
     setError('');
+    setElsewhere(null);
+    elsewhereRequest.current++;
     setProgress({ phase: 'fetch' });
     setTime({ current: 0, duration: 0, buffered: 0 });
     setUpNext(false);
@@ -166,6 +171,7 @@ export function Player({ series, index: startIndex, fromStart }) {
       if ((e && e.status === 0) || /下载不完整|错误页面/.test(e && e.message)) { if (reconnect(true)) return; }
       setStatus('error');
       setError(errorMessage(e, '这一集暂时无法播放'));
+      if (e && e.notOffered) setElsewhere({ loading: false, results: null, note: '' });
       showOsd(true);
     });
     return () => {
@@ -370,6 +376,26 @@ export function Player({ series, index: startIndex, fromStart }) {
     return true;
   }
 
+  function lookElsewhere() {
+    if (!elsewhere || elsewhere.loading) return;
+    const id = ++elsewhereRequest.current;
+    setElsewhere({ loading: true, results: null, note: '' });
+    findElsewhere(series, episode.vid_index).then(res => {
+      if (id !== elsewhereRequest.current) return;
+      const label = list => list.map(s => SOURCE_LABEL[s] || s).join('、');
+      const failed = res.errors.map(e => e.source).filter((s, i, all) => all.indexOf(s) === i);
+      const answered = res.asked.filter(s => failed.indexOf(s) < 0);
+      const open = res.results.filter(r => !r.locked);
+      const locked = res.results.filter(r => r.locked).map(r => r.source);
+      const note = (open.length ? '找到同名且集数相同的剧，请核对后选择。'
+        : locked.length ? label(locked) + '有这部剧，但第 ' + episode.vid_index + ' 集需要在它的官方 App 解锁。'
+        : answered.length ? label(answered) + '没有同名且集数相同的剧。'
+        : res.asked.length ? '' : '其他来源已在设置中关闭。') +
+        (failed.length ? label(failed) + '没有回应，可稍后再查。' : '');
+      setElsewhere({ loading: false, results: open, note });
+    });
+  }
+
   function go(i) {
     if (i < 0 || i >= episodes.length || i === index) return;
     if (episodes[i].locked) return;
@@ -483,9 +509,17 @@ export function Player({ series, index: startIndex, fromStart }) {
         <div class="player-error" data-focus-scope>
           <div class="player-error-title">第 {episode && episode.vid_index} 集暂时无法播放</div>
           <div class="player-error-text">{error}</div>
+          {elsewhere && elsewhere.note && <div class="player-error-text" role="status">{elsewhere.note}</div>}
           <div class="player-error-actions">
             <button type="button" tabIndex={-1} class="btn btn-primary focusable" data-autofocus
               onClick={() => reconnect(false)}>重试</button>
+            {/* Not disabled while searching: a disabled button would drop the remote's focus. */}
+            {elsewhere && <button type="button" tabIndex={-1} class="btn focusable" onClick={lookElsewhere}>
+              {elsewhere.loading ? '正在查找…' : elsewhere.results ? '重新查找' : '查找其他来源'}</button>}
+            {elsewhere && (elsewhere.results || []).map(r => (
+              <button key={r.series.series_id} type="button" tabIndex={-1} class="btn focusable"
+                onClick={() => router.replace('player', { series: r.series, index: r.index })}>改看{SOURCE_LABEL[r.source]}第 {r.index + 1} 集</button>
+            ))}
             {nextIndex >= 0 && <button type="button" tabIndex={-1} class="btn focusable" onClick={() => go(nextIndex)}>播放下一集</button>}
             <button type="button" tabIndex={-1} class="btn focusable" onClick={() => router.back()}>返回详情</button>
           </div>

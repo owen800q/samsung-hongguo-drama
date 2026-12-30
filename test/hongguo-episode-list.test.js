@@ -259,6 +259,6 @@ test('a public episode asks the public stream with its token, after the App, wit
   // Past the public range there is no token: the episode id is asked, and the error names the range.
   const past = fake();
   await fetchEpisodeList(SID, { force: true });
-  await assert.rejects(getPlayInfo(VIDS[3], SID, { force: true }), /仅提供前 3 集，第 4 集/);
+  await assert.rejects(getPlayInfo(VIDS[3], SID, { force: true }), error => error.notOffered === true && /仅提供前 3 集，第 4 集/.test(error.message));
   assert.equal(past[past.length - 1], 'fallback:' + VIDS[3]);
 });
